@@ -11,7 +11,8 @@ module sceneRender(
     output logic done,
 
     output logic[9:0] px_x, px_y,
-    output logic[7:0] render_r, render_g, render_b
+    output logic[7:0] render_r, render_g, render_b,
+    output logic px_done
 );
     typedef enum logic[1:0] {
         S_IDLE = 0,
@@ -26,6 +27,7 @@ module sceneRender(
     vec3 primary;
 
     logic core_start, core_done;
+    assign px_done = core_done;
     // Pixel render RGB output.
     //logic[7:0] render_r, render_g, render_b;
     rayRender render_core(

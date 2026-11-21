@@ -1,8 +1,10 @@
 // Top level module.
 
+import constants::*;
+
 module main(
     input logic clk, reset,
-    
+
     //UART
     input logic uart_rtl_0_rxd,
     output logic uart_rtl_0_txd,
@@ -12,28 +14,51 @@ module main(
     output logic [2:0]hdmi_tmds_data_n,
     output logic [2:0]hdmi_tmds_data_p
 );
+    // Scene render interface. It will continuously sweep through all pixels.
     logic render_start, render_done;
     logic[9:0] px_x, px_y;
     logic[7:0] render_r, render_g, render_b;
-    
-    //logic[23:0][FRAME_W:0][FRAME_H:0] render_result;
+    logic px_done;
 
-    //assign render_start = 1;
+    assign render_start = 1;
     sceneRender renderer(.start(render_start), .done(render_done), .*);
-    
-    /*
-    always_ff @(posedge clk) begin
-        render_result[px_y][px_x] <= {render_r, render_g, render_b};
-    end
-    */
-    
-    
+
+    // Frame buffer. Row major [23:0] RGB pixels.
+    logic[16:0] ram_addra, ram_addrb;
+    logic[23:0] ram_dataa, ram_datab;
+    blk_mem_gen_0 render_result(
+        .clka(clk),
+        .ena(1),
+        .wea(px_done),
+        .addra(ram_addra),
+        .dina(ram_dataa),
+        //.douta(port_a_dout),
+
+        .clkb(clk),
+        //.enb(1),
+        //.web(0),
+        .addrb(ram_addrb),
+        //.dinb(port_b_din),
+        .doutb(ram_datab)
+    );
+
+    // Store render results.
+    //assign ram_dataa = {render_r, render_g, render_b};
+    //assign ram_dataa = 24'hffffff;
+    assign ram_dataa = (px_x[3] ^ px_y[3]) ? 24'hffffff : 0;
+    assign ram_addra = FRAME_W * px_y + px_x;
+
+
+    // VGA/HDMI output interface.
     logic locked, hsync, vsync, vde;
     logic[9:0] drawX, drawY;
-    logic[7:0] red, green, blue;
-    
-    //assign locked = 0;
-    
+    logic[23:0] draw_rgb;
+
+    // Read render result.
+    assign ram_addrb = FRAME_W * drawY[9:1] + drawX[9:1];
+    assign draw_rgb = vde ? ram_datab : 0;
+    //assign draw_rgb = (vde && (drawX[3] ^ drawY[3])) ? 24'hffffff : 0;
+
     /*
     mb_block mb_block_i
        (.clk_100MHz(clk),
@@ -41,7 +66,7 @@ module main(
         .uart_rtl_0_rxd(uart_rtl_0_rxd),
         .uart_rtl_0_txd(uart_rtl_0_txd));
     */
-        
+
     //clock wizard configured with a 1x and 5x clock for HDMI
     clk_wiz_0 clk_wiz (
         .clk_out1(clk_25MHz),
@@ -50,7 +75,7 @@ module main(
         .locked(locked),
         .clk_in1(clk)
     );
-    
+
     //VGA Sync signal generator
     vga_controller vga (
         .pixel_clk(clk_25MHz),
@@ -70,9 +95,9 @@ module main(
         .pix_clk_locked(locked),
         .rst(reset),
         //Color and Sync Signals
-        .red(red),
-        .green(green),
-        .blue(blue),
+        .red(draw_rgb[23:16]),
+        .green(draw_rgb[15:8]),
+        .blue(draw_rgb[7:0]),
         .hsync(hsync),
         .vsync(vsync),
         .vde(vde),
@@ -89,12 +114,4 @@ module main(
         .TMDS_DATA_P(hdmi_tmds_data_p),
         .TMDS_DATA_N(hdmi_tmds_data_n)
     );
-    
-    /*
-    always_ff @(posedge clk) begin
-        red <= render_result[drawY][drawX][23:16];
-        green <= render_result[drawY][drawX][15:8];
-        blue <= render_result[drawY][drawX][7:0];
-    end
-    */
 endmodule

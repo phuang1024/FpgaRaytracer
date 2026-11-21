@@ -4,7 +4,10 @@ import constants::*;
 
 module tb_render();
     logic clk, reset, start, done;
+    logic[9:0] px_x, px_y;
+    logic[7:0] render_r, render_g, render_b;
     sceneRender dut(.*);
+    //main main(clk, reset, 0);
 
     // Output image. [23:0] is BGR order.
     logic[23:0] render_result[FRAME_W][FRAME_H];
@@ -43,7 +46,7 @@ module tb_render();
 
         end else begin
             if (dut.core_done)
-                render_result[dut.px_x][dut.px_y] = {dut.render_b, dut.render_g, dut.render_r};
+                render_result[px_x][px_y] = {render_b, render_g, render_r};
         end
     end
 
