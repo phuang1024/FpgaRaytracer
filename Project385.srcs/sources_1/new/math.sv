@@ -1,3 +1,7 @@
+// calculates square root using a bit shift method
+
+
+
 import constants::*;
 
 
@@ -76,7 +80,6 @@ module fx_sqrt (
                 state_next = FINISH;
             end
         end
-
 
         FINISH: begin
             done = 1'b1;
