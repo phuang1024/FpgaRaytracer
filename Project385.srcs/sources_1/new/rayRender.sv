@@ -4,9 +4,7 @@
 import constants::*;
 
 
-module rayRender
-    import divider_pkg::*;
-(
+module rayRender(
     input logic clk, reset,
     input logic start,
     output logic done,
@@ -20,26 +18,23 @@ module rayRender
         S_IDLE,
         S_DONE,
 
-        PLANE_SECT,
-        SPHERE_SECT
+        PLANE_SECT
+        //SPHERE_SECT
     } state_t;
     state_t state;
 
-    // Fixed point divider, shared across all submodules.
-    divider_if div_if;
-    divider divider(.*);
-
     logic plane_sect_start, plane_sect_done;
-    divider_if plane_sect_div;
+    //divider_if plane_sect_div;
     sect_if plane_sect;
     planeSect planeSect(
         .start(plane_sect_start),
         .done(plane_sect_done),
-        .div_if(plane_sect_div),
+        //.div_if(plane_sect_div),
         .sect(plane_sect),
         .*
     );
 
+    /*
     logic sphere_sect_start, sphere_sect_done;
     divider_if sphere_sect_div;
     sect_if sphere_sect;
@@ -50,6 +45,7 @@ module rayRender
         .sect(sphere_sect),
         .*
     );
+    */
 
     always_ff @(posedge clk) begin
         done <= 0;
@@ -86,20 +82,5 @@ module rayRender
                     out_b <= 255;
             end
         end
-    end
-
-    // Mux for div_if.
-    always_comb begin
-        case (state)
-            PLANE_SECT: begin
-                div_if.start = plane_sect_div.start;
-                div_if.a = plane_sect_div.a;
-                div_if.b = plane_sect_div.b;
-                plane_sect_div.done = div_if.done;
-                plane_sect_div.q = div_if.q;
-                plane_sect_div.overflow = div_if.overflow;
-            end
-            default: div_if = 0;
-        endcase
     end
 endmodule

@@ -6,6 +6,7 @@ module tb_render();
     logic clk, reset, start, done;
     logic[9:0] px_x, px_y;
     logic[7:0] render_r, render_g, render_b;
+    logic px_done;
     sceneRender dut(.*);
     //main main(clk, reset, 0);
 
@@ -45,7 +46,7 @@ module tb_render();
                     render_result[i][j] <= 24'h0F0F0F;
 
         end else begin
-            if (dut.core_done)
+            if (px_done)
                 render_result[px_x][px_y] = {render_b, render_g, render_r};
         end
     end

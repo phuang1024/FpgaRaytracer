@@ -43,9 +43,7 @@ module main(
     );
 
     // Store render results.
-    //assign ram_dataa = {render_r, render_g, render_b};
-    //assign ram_dataa = 24'hffffff;
-    assign ram_dataa = (px_x[3] ^ px_y[3]) ? 24'hffffff : 0;
+    assign ram_dataa = {render_r, render_g, render_b};
     assign ram_addra = FRAME_W * px_y + px_x;
 
 
@@ -57,7 +55,6 @@ module main(
     // Read render result.
     assign ram_addrb = FRAME_W * drawY[9:1] + drawX[9:1];
     assign draw_rgb = vde ? ram_datab : 0;
-    //assign draw_rgb = (vde && (drawX[3] ^ drawY[3])) ? 24'hffffff : 0;
 
     /*
     mb_block mb_block_i

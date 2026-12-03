@@ -143,6 +143,6 @@ module fx_normalize(
     output logic done,
 
     input vec3 v,
-    output vec3 v_norm,
+    output vec3 v_norm
 );
 endmodule
