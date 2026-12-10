@@ -53,7 +53,7 @@ module fx_sqrt (
         case (state)
         IDLE: begin
             if (start) begin
-                if (v < 0) begin
+                if (v[23]) begin  // v < 0
                     X_next = '0;
                 end else begin
                     X_next = {24'(unsigned'(v)), 16'b0}; // v << 16

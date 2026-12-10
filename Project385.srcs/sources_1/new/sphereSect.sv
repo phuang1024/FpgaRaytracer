@@ -6,6 +6,9 @@
 //     t = (-b - sqrt(b^2 - a*c)) / a
 // Assumes the camera is outside the sphere.
 // All multiplies go through sequential modules (fx_dot, fx_mult), one at a time.
+// Signs are tested with the sign bit (x[23]) instead of comparing against 0.
+// On the board, Vivado built "dot_prod >= 0" as an unsigned compare, so b = -4
+// looked positive and every ray was treated as missing the sphere.
 
 import constants::*;
 
@@ -160,7 +163,7 @@ module sphereSect(
         end else if (state == S_DOT_B) begin
             if (dot_done) begin
                 b <= dot_prod;
-                if (dot_prod >= 0) begin
+                if (!dot_prod[23]) begin  // b >= 0 (sign bit, see note at top)
                     // Sphere is behind the ray.
                     state <= S_DONE;
                     sect.sect <= 0;
@@ -200,7 +203,7 @@ module sphereSect(
 
         end else if (state == S_DISC) begin
             disc_wide = b_sq - a_c;
-            if (disc_wide < 0) begin
+            if (disc_wide[47]) begin  // disc < 0
                 // Ray misses the sphere.
                 state <= S_DONE;
                 sect.sect <= 0;
@@ -222,7 +225,7 @@ module sphereSect(
         end else if (state == S_DIV) begin
             if (div_done) begin
                 state <= S_DONE;
-                sect.sect <= ~div_overflow && div_q > 0;
+                sect.sect <= ~div_overflow && !div_q[23] && div_q != 0;  // t > 0
             end
 
         end else if (state == S_DONE) begin
