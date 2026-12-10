@@ -5,6 +5,7 @@
 // decides what happens next:
 // - Plane: diffuse checkerboard, lit by surfaceShade.
 // - Diffuse sphere: solid green, lit by surfaceShade.
+// - Mesh (the cube): white, lit by surfaceShade.
 // - Mirror sphere: reflected, r = d - 2(d.n)n, and traced again. The pixel
 //   gets a gold metal tint (metal_mix), so the sphere stands out from the void.
 // - Glass sphere: refracted in, traced to where it leaves the sphere, refracted
@@ -50,6 +51,7 @@ module rayRender(
     // Closest hit, and what was hit.
     sect_if hit;
     logic hit_plane;
+    logic hit_mesh;
     logic[1:0] hit_id;      // Sphere id, if not the plane.
 
     logic plane_start, plane_done;
@@ -81,10 +83,33 @@ module rayRender(
     // Lighting of the hit point.
     logic shade_start, shade_done;
     logic[7:0] shade_level;
+    logic shade_mesh_start;
+    vec3 shadow_org, shadow_dir;
     surfaceShade shader(
         .start(shade_start), .done(shade_done),
         .loc(hit.loc), .nrm(hit.nrm), .level(shade_level),
+        .mesh_start(shade_mesh_start),
+        .shadow_org(shadow_org), .shadow_dir(shadow_dir),
+        .mesh_done(mesh_done), .mesh_hit(mesh_sect.sect),
         .*
+    );
+
+    // Triangle mesh. One meshSect is shared: TRACE uses it for the ray, and
+    // SHADE (surfaceShade) for the shadow ray. The two never run at the same time.
+    logic mesh_start, mesh_done;
+    logic trace_mesh_start;
+    logic mesh_shadow;
+    sect_if mesh_sect;
+    q8_16_t mesh_t;
+    assign mesh_shadow = state == SHADE;
+    assign mesh_start = MESH_ON && (trace_mesh_start || shade_mesh_start);
+    meshSect mesh(
+        .start(mesh_start), .done(mesh_done),
+        .ray_org(mesh_shadow ? shadow_org : ray_org),
+        .ray_dir(mesh_shadow ? shadow_dir : ray_dir),
+        .shadow(mesh_shadow),
+        .sect(mesh_sect), .t_hit(mesh_t),
+        .clk(clk), .reset(reset)
     );
 
     // Mirror material.
@@ -106,7 +131,15 @@ module rayRender(
     );
 
     // Intersection modules still running.
-    logic plane_busy, spheres_busy;
+    logic plane_busy, spheres_busy, mesh_busy;
+
+    // Closer of the sphere and plane hits, to compare with the mesh.
+    logic sphere_first, near_sect;
+    q8_16_t near_t;
+    assign sphere_first = spheres_sect.sect && (!plane_sect.sect
+                          || unsigned'(spheres_t) < unsigned'(plane_t));
+    assign near_sect = spheres_sect.sect || plane_sect.sect;
+    assign near_t = sphere_first ? spheres_t : plane_t;
 
     // Pixel color before the glass albedo.
     logic[7:0] base_r, base_g, base_b;
@@ -120,6 +153,11 @@ module rayRender(
                 base_r = shade_level;
             else
                 base_b = shade_level;
+        end else if (hit.sect && hit_mesh) begin
+            // White cube.
+            base_r = shade_level;
+            base_g = shade_level;
+            base_b = shade_level;
         end else if (hit.sect) begin
             // Diffuse sphere. (Mirror and glass never end a ray.)
             base_g = shade_level;
@@ -154,6 +192,7 @@ module rayRender(
         done <= 0;
         plane_start <= 0;
         spheres_start <= 0;
+        trace_mesh_start <= 0;
         shade_start <= 0;
         reflect_start <= 0;
         refract_start <= 0;
@@ -178,8 +217,10 @@ module rayRender(
                 spheres_far <= 0;
                 plane_start <= 1;
                 spheres_start <= 1;
+                trace_mesh_start <= 1;
                 plane_busy <= 1;
                 spheres_busy <= 1;
+                mesh_busy <= MESH_ON;
             end
 
         end else if (state == TRACE) begin
@@ -188,11 +229,17 @@ module rayRender(
                 plane_busy <= 0;
             if (spheres_done)
                 spheres_busy <= 0;
-            if (!plane_busy && !spheres_busy) begin
+            if (mesh_done)
+                mesh_busy <= 0;
+            if (!plane_busy && !spheres_busy && !mesh_busy) begin
                 // Closest hit. Every t of a hit is positive, so an unsigned compare is safe.
                 state <= HIT;
-                if (spheres_sect.sect && (!plane_sect.sect
-                        || unsigned'(spheres_t) < unsigned'(plane_t))) begin
+                hit_mesh <= 0;
+                if (mesh_sect.sect && (!near_sect || unsigned'(mesh_t) < unsigned'(near_t))) begin
+                    hit <= mesh_sect;
+                    hit_plane <= 0;
+                    hit_mesh <= 1;
+                end else if (sphere_first) begin
                     hit <= spheres_sect;
                     hit_plane <= 0;
                     hit_id <= spheres_id;
@@ -206,7 +253,7 @@ module rayRender(
             if (!hit.sect) begin
                 // The void.
                 state <= S_DONE;
-            end else if (hit_plane || hit_id == DIFFUSE_ID) begin
+            end else if (hit_plane || hit_mesh || hit_id == DIFFUSE_ID) begin
                 state <= SHADE;
                 shade_start <= 1;
             end else if (bounces == 3'(MAX_BOUNCES)) begin
@@ -231,8 +278,10 @@ module rayRender(
                 off_metal <= 1;
                 plane_start <= 1;
                 spheres_start <= 1;
+                trace_mesh_start <= 1;
                 plane_busy <= 1;
                 spheres_busy <= 1;
+                mesh_busy <= MESH_ON;
             end
 
         end else if (state == REFRACT_IN) begin
@@ -264,8 +313,10 @@ module rayRender(
                 bounces <= bounces + 1;
                 plane_start <= 1;
                 spheres_start <= 1;
+                trace_mesh_start <= 1;
                 plane_busy <= 1;
                 spheres_busy <= 1;
+                mesh_busy <= MESH_ON;
             end
 
         end else if (state == SHADE) begin

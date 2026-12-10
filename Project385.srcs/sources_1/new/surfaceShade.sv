@@ -1,4 +1,4 @@
-// Diffuse shading of a surface point, with shadows from the spheres.
+// Diffuse shading of a surface point, with shadows from the spheres and the mesh.
 //
 // level = AMBIENT + (1 - AMBIENT) * cos(angle to light), or just AMBIENT in shadow.
 // With l = LIGHT - loc and the unit normal n: cos = l.n / |l|, and 0 if the
@@ -6,8 +6,10 @@
 // AMBIENT is 0.25, so (1 - AMBIENT) * cos = cos - cos/4, a shift instead of a multiply.
 //
 // Shadow: a ray from loc toward the light (direction l/2, to keep the sphere math
-// in range) is tested against the spheres. It is blocked if it hits before the
-// light, at t < 2. The light math and the shadow test run in parallel.
+// in range) is tested against the spheres and the mesh. It is blocked if it hits
+// before the light, at t < 2. The light math and the shadow tests run in parallel.
+// The mesh test uses the rayRender core's meshSect (shared, to save multipliers):
+// this module asks for it with mesh_start and gives it the shadow ray.
 // loc and nrm must stay valid until done.
 
 import constants::*;
@@ -19,7 +21,12 @@ module surfaceShade(
     output logic done,
 
     input vec3 loc, nrm,         // Surface point and its unit normal.
-    output logic[7:0] level      // Brightness, 0-255.
+    output logic[7:0] level,     // Brightness, 0-255.
+
+    // Shadow test against the mesh, run by the shared meshSect in shadow mode.
+    output logic mesh_start,
+    output vec3 shadow_org, shadow_dir,
+    input logic mesh_done, mesh_hit
 );
     typedef enum logic[2:0] {
         S_IDLE,
@@ -37,6 +44,8 @@ module surfaceShade(
     assign l_half.x = {l.x[23], l.x[23:1]};
     assign l_half.y = {l.y[23], l.y[23:1]};
     assign l_half.z = {l.z[23], l.z[23:1]};
+    assign shadow_org = loc;
+    assign shadow_dir = l_half;
 
     // |l| = sqrt(l.l), then l.n
     logic dot_start, dot_done;
@@ -78,8 +87,11 @@ module surfaceShade(
         .*
     );
 
-    logic shadow_busy;  // Shadow test still running.
-    logic shadowed;     // Light is blocked by the sphere.
+    logic shadow_busy;  // Sphere shadow test still running.
+    logic mesh_busy;    // Mesh shadow test still running.
+    logic sphere_shadow, mesh_shadow;
+    logic shadowed;     // Light is blocked by a sphere or the mesh.
+    assign shadowed = sphere_shadow || mesh_shadow;
     q8_16_t cosine, diffuse, brightness;
     assign diffuse = shadowed ? 24'h0 : cosine - {2'b0, cosine[23:2]};
     assign brightness = AMBIENT + diffuse;
@@ -90,17 +102,24 @@ module surfaceShade(
         sqrt_start <= 0;
         div_start <= 0;
         shadow_start <= 0;
+        mesh_start <= 0;
 
         if (reset) begin
             state <= S_IDLE;
             shadow_busy <= 0;
+            mesh_busy <= 0;
+            mesh_shadow <= 0;
 
         end else begin
             // The shadow test finishes on its own; just record the result.
             if (shadow_done) begin
                 shadow_busy <= 0;
                 // Blocked if it hits before the light (t < 2, i.e. no bits above bit 16).
-                shadowed <= shadow_sect.sect && shadow_dist[23:17] == 0;
+                sphere_shadow <= shadow_sect.sect && shadow_dist[23:17] == 0;
+            end
+            if (mesh_done && mesh_busy) begin
+                mesh_busy <= 0;
+                mesh_shadow <= mesh_hit;
             end
 
             if (state == S_IDLE) begin
@@ -118,6 +137,8 @@ module surfaceShade(
                 dot_start <= 1;
                 shadow_start <= 1;
                 shadow_busy <= 1;
+                mesh_start <= MESH_ON;
+                mesh_busy <= MESH_ON;
 
             end else if (state == S_LEN_DOT) begin
                 if (dot_done) begin
@@ -155,7 +176,7 @@ module surfaceShade(
                 end
 
             end else if (state == S_WAIT_SHADOW) begin
-                if (!shadow_busy) begin
+                if (!shadow_busy && !mesh_busy) begin
                     state <= S_IDLE;
                     done <= 1;
                     // Scale 0-1.0 to 0-255, saturating at 1.0.

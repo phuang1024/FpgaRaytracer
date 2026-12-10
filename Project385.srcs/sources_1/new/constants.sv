@@ -57,6 +57,10 @@ package constants;
     // bouncing after this many is drawn black.
     localparam int MAX_BOUNCES = 4;
 
+    // Triangle mesh (the cube in meshData.sv, made by tools/make_cube_mesh.py).
+    // 0 turns it off: no cube, no cube shadows, and meshSect is removed.
+    localparam bit MESH_ON = 1;
+
     // Ray render cores working at the same time. Each free core takes the next
     // pixel. Each core uses about 36 DSP blocks (the 7s50 has 120), so 3 is the
     // most that fits. Set to 2 if the build runs out of DSPs or LUTs.
