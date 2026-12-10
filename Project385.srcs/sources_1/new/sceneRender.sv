@@ -57,7 +57,7 @@ module sceneRender(
                 px_x <= 0;
                 px_y <= 0;
                 primary.x <= PRIM_MIN_X;
-                primary.y <= 0;
+                primary.y <= 24'h010000;
                 primary.z <= PRIM_MAX_Y;
 
                 core_start <= 1;

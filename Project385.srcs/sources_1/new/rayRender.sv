@@ -20,8 +20,7 @@ module rayRender(
         S_IDLE,
         S_DONE,
 
-        PLANE_SECT
-        //SPHERE_SECT
+        SECT
     } state_t;
     state_t state;
 
@@ -36,18 +35,17 @@ module rayRender(
         .*
     );
 
-    /*
-    logic sphere_sect_start, sphere_sect_done;
-    divider_if sphere_sect_div;
+    logic sphere_sect_done;
     sect_if sphere_sect;
     sphereSect sphereSect(
-        .start(sphere_sect_start),
+        .start(plane_sect_start),
         .done(sphere_sect_done),
-        .div_if(sphere_sect_div),
         .sect(sphere_sect),
         .*
     );
-    */
+
+    // Intersection modules still running. Both start together.
+    logic plane_busy, sphere_busy;
 
     always_ff @(posedge clk) begin
         done <= 0;
@@ -61,23 +59,33 @@ module rayRender(
 
         end else if (state == S_IDLE) begin
             if (start) begin
-                state <= PLANE_SECT;
+                state <= SECT;
                 plane_sect_start <= 1;
+                plane_busy <= 1;
+                sphere_busy <= 1;
             end
 
-        end else if (state == PLANE_SECT) begin
+        end else if (state == SECT) begin
+            // Wait for both intersections.
             if (plane_sect_done)
+                plane_busy <= 0;
+            if (sphere_sect_done)
+                sphere_busy <= 0;
+            if (!plane_busy && !sphere_busy)
                 state <= S_DONE;
 
         end else if (state == S_DONE) begin
             state <= S_IDLE;
             done <= 1;
 
-            // Checkerboard texture.
+            // Flat green sphere, else checkerboard texture.
+            // The sphere sits on the floor, so if a ray hits both, the sphere is closer.
             out_r <= 0;
             out_g <= 0;
             out_b <= 0;
-            if (plane_sect.sect) begin
+            if (sphere_sect.sect) begin
+                out_g <= 255;
+            end else if (plane_sect.sect) begin
                 if (plane_sect.loc.x[16] ^ plane_sect.loc.y[16])
                     out_r <= 255;
                 else
