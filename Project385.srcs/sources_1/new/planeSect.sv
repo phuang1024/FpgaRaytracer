@@ -9,14 +9,16 @@ module planeSect(
     input logic start,
     output logic done,
 
-    sect_if sect,
+    output sect_if sect,
 
-    vec3 primary
+    input vec3 primary
 );
     typedef enum logic[2:0] {
         S_IDLE,
 
-        S1
+        S1,
+        S2,
+        S3
     } state_t;
     state_t state;
 
@@ -32,6 +34,8 @@ module planeSect(
 
     // Tmp wire for multiplication.
     logic signed[47:0] sect_x_tmp;
+    // Distance along ray (-Cz / Rz), registered so the multiply starts from a register.
+    q8_16_t t;
 
     always @(posedge clk) begin
         done <= 0;
@@ -60,25 +64,32 @@ module planeSect(
         end else if (state == S1) begin
             // Wait for divider.
             if (div_done) begin
-                state <= S_IDLE;
-                done <= 1;
-
-                // Calculate XY intersection coords.
-                sect.loc.y <= -div_q + CAM_Y;
-                sect_x_tmp = -div_q * primary.x;
-                sect.loc.x <= sect_x_tmp[39:16] + CAM_X;
-                sect.loc.z <= 0;
-                sect.nrm.x <= 0;
-                sect.nrm.y <= 0;
-                sect.nrm.z <= 1;
-
-                // Check if in bounds of plane.
-                sect.sect <= (~div_overflow
-                                    && -24'sh050000 < sect.loc.x
-                                    && sect.loc.x < 24'sh050000
-                                    && -24'sh050000 < sect.loc.y
-                                    && sect.loc.y < 24'sh050000);
+                state <= S2;
+                t <= -div_q;
             end
+
+        end else if (state == S2) begin
+            state <= S3;
+
+            // Calculate XY intersection coords.
+            sect.loc.y <= t + CAM_Y;
+            sect_x_tmp = t * primary.x;
+            sect.loc.x <= sect_x_tmp[39:16] + CAM_X;
+            sect.loc.z <= 0;
+            sect.nrm.x <= 0;
+            sect.nrm.y <= 0;
+            sect.nrm.z <= 1;
+
+        end else if (state == S3) begin
+            state <= S_IDLE;
+            done <= 1;
+
+            // Check if in bounds of plane.
+            sect.sect <= (~div_overflow
+                                && -24'sh050000 < sect.loc.x
+                                && sect.loc.x < 24'sh050000
+                                && -24'sh050000 < sect.loc.y
+                                && sect.loc.y < 24'sh050000);
         end
     end
 endmodule
