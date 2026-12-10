@@ -57,9 +57,10 @@ package constants;
     // bouncing after this many is drawn black.
     localparam int MAX_BOUNCES = 4;
 
-    // Ray render cores working side by side on neighboring pixels.
-    // Must divide FRAME_W. Each core uses about 36 DSP blocks (the 7s50 has 120).
-    localparam int NUM_CORES = 2;
+    // Ray render cores working at the same time. Each free core takes the next
+    // pixel. Each core uses about 36 DSP blocks (the 7s50 has 120), so 3 is the
+    // most that fits. Set to 2 if the build runs out of DSPs or LUTs.
+    localparam int NUM_CORES = 3;
     // Glass index of refraction (1.5), its inverse, and their squares.
     localparam q8_16_t GLASS_IOR = 24'h018000, GLASS_IOR2 = 24'h024000;
     localparam q8_16_t GLASS_ETA = 24'h00aaab, GLASS_ETA2 = 24'h0071c7;
