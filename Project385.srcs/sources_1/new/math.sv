@@ -121,6 +121,8 @@ endmodule
 // cycle, instead of a full 24x24 multiply in one cycle.
 // Magnitudes are multiplied, and the sign is applied at the end.
 // Latency: 5 cycles from start to done.
+// A start pulse that arrives while busy is remembered (start_pending) and run next,
+// so back-to-back requests can never be dropped.
 module fx_mult(
     input  logic   clk, reset,
     input  logic   start,                   // 1-cycle pulse; a and b must be valid this cycle
@@ -141,6 +143,7 @@ module fx_mult(
     logic[47:0] acc;            // Magnitude of the product, built one digit at a time.
     logic       neg;            // Result is negative.
     logic[1:0]  count;          // Digit being processed, 0..2.
+    logic       start_pending;  // Start requested while busy.
 
     assign prod = prod_wide[39:16];
 
@@ -149,11 +152,16 @@ module fx_mult(
 
         if (reset) begin
             state <= S_IDLE;
+            start_pending <= 1'b0;
 
         end else begin
+            if (start && state != S_IDLE)
+                start_pending <= 1'b1;
+
             case (state)
                 S_IDLE: begin
-                    if (start) begin
+                    if (start || start_pending) begin
+                        start_pending <= 1'b0;
                         a_abs <= a[23] ? -a : a;
                         b_abs <= b[23] ? -b : b;
                         neg   <= a[23] ^ b[23];
@@ -186,6 +194,9 @@ endmodule
 
 
 // Dot product of two vectors, using one sequential multiplier for x, y, then z.
+// a and b must stay valid until done.
+// A start pulse that arrives while busy is remembered (start_pending) and run next,
+// so back-to-back requests can never be dropped.
 module fx_dot(
     input  logic   clk, reset,
     input  logic   start,
@@ -210,17 +221,24 @@ module fx_dot(
         .*
     );
 
+    logic start_pending;  // Start requested while busy.
+
     always_ff @(posedge clk) begin
         done       <= 1'b0;
         mult_start <= 1'b0;
 
         if (reset) begin
             state <= S_IDLE;
+            start_pending <= 1'b0;
 
         end else begin
+            if (start && state != S_IDLE)
+                start_pending <= 1'b1;
+
             case (state)
                 S_IDLE: begin
-                    if (start) begin
+                    if (start || start_pending) begin
+                        start_pending <= 1'b0;
                         // a.x * b.x
                         mult_a     <= a.x;
                         mult_b     <= b.x;
