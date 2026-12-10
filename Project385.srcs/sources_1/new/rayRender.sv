@@ -4,7 +4,8 @@
 // The sphere is a perfect mirror. A ray that hits it is reflected once,
 // r = d - 2(d.n)n, and traced again from the hit point against the plane.
 // The pixel takes the color of whatever the last ray hits: the checkerboard
-// plane, or black for the void.
+// plane, lit by planeShade (ambient + point light, with the sphere's shadow),
+// or black for the void.
 
 import constants::*;
 
@@ -21,7 +22,7 @@ module rayRender(
 
     output logic[7:0] out_r, out_g, out_b
 );
-    typedef enum logic[2:0] {
+    typedef enum logic[3:0] {
         S_IDLE,
         S_DONE,
 
@@ -30,7 +31,8 @@ module rayRender(
         REFLECT_X,
         REFLECT_Y,
         REFLECT_Z,
-        BOUNCE
+        BOUNCE,
+        SHADE
     } state_t;
     state_t state;
 
@@ -52,6 +54,16 @@ module rayRender(
         .start(sphere_start),
         .done(sphere_sect_done),
         .sect(sphere_sect),
+        .t_hit(),
+        .*
+    );
+
+    // Lighting of the plane hit point.
+    logic shade_start, shade_done;
+    logic[7:0] shade_level;
+    planeShade shader(
+        .start(shade_start), .done(shade_done),
+        .loc(plane_sect.loc), .level(shade_level),
         .*
     );
 
@@ -81,6 +93,7 @@ module rayRender(
         sphere_start <= 0;
         dot_start <= 0;
         mult_start <= 0;
+        shade_start <= 0;
 
         if (reset) begin
             state <= S_IDLE;
@@ -114,6 +127,9 @@ module rayRender(
                     // Mirror: compute d.n
                     state <= REFLECT_DOT;
                     dot_start <= 1;
+                end else if (plane_sect.sect) begin
+                    state <= SHADE;
+                    shade_start <= 1;
                 end else begin
                     state <= S_DONE;
                 end
@@ -154,22 +170,32 @@ module rayRender(
             end
 
         end else if (state == BOUNCE) begin
-            if (plane_sect_done)
+            if (plane_sect_done) begin
+                if (plane_sect.sect) begin
+                    state <= SHADE;
+                    shade_start <= 1;
+                end else begin
+                    state <= S_DONE;
+                end
+            end
+
+        end else if (state == SHADE) begin
+            if (shade_done)
                 state <= S_DONE;
 
         end else if (state == S_DONE) begin
             state <= S_IDLE;
             done <= 1;
 
-            // Checkerboard where the (last) ray hits the plane, else black.
+            // Shaded checkerboard where the (last) ray hits the plane, else black.
             out_r <= 0;
             out_g <= 0;
             out_b <= 0;
             if (plane_sect.sect) begin
                 if (plane_sect.loc.x[16] ^ plane_sect.loc.y[16])
-                    out_r <= 255;
+                    out_r <= shade_level;
                 else
-                    out_b <= 255;
+                    out_b <= shade_level;
             end
         end
     end

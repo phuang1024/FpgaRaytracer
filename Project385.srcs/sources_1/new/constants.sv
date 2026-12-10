@@ -36,4 +36,10 @@ package constants;
     localparam q8_16_t CAM_X = 0, CAM_Y = 24'hfc0000, CAM_Z = 24'h010000;
     // Camera Y movement per frame while a button is held.
     localparam q8_16_t CAM_STEP = 24'h000ccc;  // 0.05
+
+    // Point light at (-2, -2, 4). Every plane point is within distance sqrt(128)
+    // of it, so |light - point|^2 fits in Q8.16.
+    localparam q8_16_t LIGHT_X = 24'hfe0000, LIGHT_Y = 24'hfe0000, LIGHT_Z = 24'h040000;
+    // Ambient light level (0.25). Diffuse light adds up to 1 - AMBIENT on top.
+    localparam q8_16_t AMBIENT = 24'h004000;
 endpackage

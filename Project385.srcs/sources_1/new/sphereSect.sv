@@ -5,7 +5,7 @@
 // With L = O - C, a = D.D, b = D.L, c = L.L - r^2:
 //     t = (-b - sqrt(b^2 - a*c)) / a
 // On a hit, outputs the hit point loc = O + tD and the normal nrm = loc - C
-// (unit length, since r = 1).
+// (unit length, since r = 1), and t as t_hit.
 // Assumes the ray origin is outside the sphere. The ray must stay valid until done.
 // All multiplies go through sequential modules (fx_dot, fx_mult), one at a time.
 // Signs are tested with the sign bit (x[23]) instead of comparing against 0.
@@ -22,6 +22,7 @@ module sphereSect(
     output logic done,
 
     output sect_if sect,
+    output q8_16_t t_hit,  // t of the hit, valid when sect.sect is 1.
 
     input vec3 ray_org, ray_dir
 );
@@ -88,6 +89,7 @@ module sphereSect(
     vec3 org_c;
     q8_16_t a, b, c;
     q8_16_t t;  // Distance along the ray to the hit.
+    assign t_hit = t;
     // b^2 and a*c are kept full width. They can be large for far spheres,
     // but their difference is small when the ray hits.
     logic signed[47:0] b_sq, a_c, disc_wide;
