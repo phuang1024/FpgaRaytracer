@@ -22,10 +22,7 @@ module sphereSect(
     output sect_if sect,
 
     input vec3 primary,
-    input q8_16_t cam_y,
-
-    output logic[3:0] dbg_state,  // DEBUG: current state, for the hex display.
-    output logic[19:0] dbg_probe  // DEBUG: {value index, value[23:8]} for the center pixel.
+    input q8_16_t cam_y
 );
     localparam q8_16_t SPH_X = 0, SPH_Y = 0, SPH_Z = 24'h010000;
     localparam q8_16_t SPH_R2 = 24'h010000;  // Radius squared.
@@ -44,22 +41,6 @@ module sphereSect(
         S_DIV
     } state_t;
     state_t state;
-    assign dbg_state = 4'(state);
-
-    // DEBUG probe: capture the math for one pixel (the frame center, the 38560th
-    // ray after reset) and show each value in turn, about 1.3 s each:
-    //   0 a = D.D   1 b = D.L   2 c = L.L - r^2   3 sqrt input (disc)
-    //   4 sqrt      5 -b - sqrt 6 t (div_q)       7 {exit state, overflow, sect}
-    localparam int PROBE_RAY = 120 * 320 + 160;
-    logic[15:0] n_rays;
-    logic probe_now;
-    assign probe_now = (n_rays == PROBE_RAY);
-    q8_16_t p_val[8];
-    logic[3:0] p_exit;
-    logic[26:0] p_timer;
-    logic[2:0] p_sel;
-    assign p_sel = p_timer[26:24];
-    assign dbg_probe = {1'b0, p_sel, p_val[p_sel][23:8]};
 
     logic dot_start, dot_done;
     vec3 dot_a, dot_b;
@@ -104,31 +85,9 @@ module sphereSect(
     // b^2 and a*c are kept full width. They can be large for far spheres,
     // but their difference is small when the ray hits.
     logic signed[47:0] b_sq, a_c, disc_wide;
+    assign disc_wide = b_sq - a_c;
 
     always_ff @(posedge clk) begin
-        p_timer <= p_timer + 1;
-        if (reset) begin
-            n_rays <= 0;
-        end else begin
-            if (start && n_rays != 16'hffff)
-                n_rays <= n_rays + 1;
-            if (probe_now) begin
-                if (state == S_DOT_B && dot_done)  p_val[0] <= a;
-                if (state == S_DOT_B && dot_done)  p_val[1] <= dot_prod;
-                if (state == S_DOT_C && dot_done)  p_val[2] <= dot_prod - SPH_R2;
-                if (sqrt_start)                    p_val[3] <= sqrt_v;
-                if (state == S_SQRT && sqrt_done)  p_val[4] <= sqrt_root;
-                if (div_start)                     p_val[5] <= div_a;
-                if (state == S_DIV && div_done)    p_val[6] <= div_q;
-                if (state != S_IDLE && state != S_DONE)
-                    p_exit <= 4'(state);
-                if (state == S_DONE)
-                    p_val[7] <= {p_exit, 3'b0, div_overflow, 7'b0, sect.sect, 8'b0};
-            end
-        end
-    end
-
-    always @(posedge clk) begin
         done <= 0;
         dot_start <= 0;
         mult_start <= 0;
@@ -202,7 +161,6 @@ module sphereSect(
             end
 
         end else if (state == S_DISC) begin
-            disc_wide = b_sq - a_c;
             if (disc_wide[47]) begin  // disc < 0
                 // Ray misses the sphere.
                 state <= S_DONE;

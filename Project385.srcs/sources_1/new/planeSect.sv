@@ -12,9 +12,7 @@ module planeSect(
     output sect_if sect,
 
     input vec3 primary,
-    input q8_16_t cam_y,
-
-    output logic[3:0] dbg_state  // DEBUG: current state, for the hex display.
+    input q8_16_t cam_y
 );
     typedef enum logic[2:0] {
         S_IDLE,
@@ -25,7 +23,6 @@ module planeSect(
         S3
     } state_t;
     state_t state;
-    assign dbg_state = 4'(state);
 
     logic div_start, div_done;
     q8_16_t div_a, div_b, div_q, div_r;
@@ -48,7 +45,7 @@ module planeSect(
     // Distance along ray (-Cz / Rz), registered so the multiply starts from a register.
     q8_16_t t;
 
-    always @(posedge clk) begin
+    always_ff @(posedge clk) begin
         done <= 0;
         div_start <= 0;
         mult_start <= 0;

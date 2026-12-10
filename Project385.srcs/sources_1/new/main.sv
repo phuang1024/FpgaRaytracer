@@ -16,13 +16,12 @@ module main(
     output logic [2:0]hdmi_tmds_data_n,
     output logic [2:0]hdmi_tmds_data_p,
 
-    // DEBUG: hex displays.
+    // Hex displays (unused, free for debugging).
     output logic[7:0] hex_segA, hex_segB,
     output logic[3:0] hex_gridA, hex_gridB
 );
     // Scene render interface. It will continuously sweep through all pixels.
     logic render_start, render_done;
-    logic[31:0] dbg;  // DEBUG: renderer states, shown on hex display A.
     logic[9:0] px_x, px_y;
     logic[7:0] render_r, render_g, render_b;
     logic px_done;
@@ -59,25 +58,13 @@ module main(
     // HDMI pixel clock (25 MHz) and 5x clock, from the clock wizard below.
     logic clk_25MHz, clk_125MHz;
 
-    // DEBUG: show renderer state on the hex displays, read left to right.
-    //   Left (A):  rayRender state, sphereSect state, planeSect state, probe value index.
-    //   Right (B): sphereSect probe value for the center pixel (see sphereSect).
-    // If the renderer freezes, the digits stop changing at the stuck state.
-    logic[3:0] frame_count;
-    always_ff @(posedge clk)
-        if (render_done)
-            frame_count <= frame_count + 1;
-
-    hexDriver hexA(
-        .clk(clk),
-        .digits({dbg[31:20], dbg[19:16]}),  // DEBUG probe: value index in the last digit
-        .hex_seg(hex_segA), .hex_grid(hex_gridA)
-    );
-    hexDriver hexB(
-        .clk(clk),
-        .digits(dbg[15:0]),  // DEBUG probe: value[23:8]
-        .hex_seg(hex_segB), .hex_grid(hex_gridB)
-    );
+    // Hex displays, left (A) and right (B). Blank (all zeros) for now; drive
+    // hex_digits with any signal to show it while debugging.
+    logic[15:0] hex_digitsA, hex_digitsB;
+    assign hex_digitsA = '0;
+    assign hex_digitsB = '0;
+    hexDriver hexA(.clk(clk), .digits(hex_digitsA), .hex_seg(hex_segA), .hex_grid(hex_gridA));
+    hexDriver hexB(.clk(clk), .digits(hex_digitsB), .hex_seg(hex_segB), .hex_grid(hex_gridB));
 
     // Frame buffer. Row major [23:0] RGB pixels.
     logic[16:0] ram_addra, ram_addrb;
@@ -170,7 +157,7 @@ module main(
 endmodule
 
 
-// DEBUG: show 4 hex digits on a display. Segments and grid are active low.
+// Show 4 hex digits on a display. Segments and grid are active low.
 module hexDriver(
     input logic clk,
     input logic[15:0] digits,
