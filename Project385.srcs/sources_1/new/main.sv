@@ -16,9 +16,26 @@ module main(
     output logic [2:0]hdmi_tmds_data_n,
     output logic [2:0]hdmi_tmds_data_p,
 
-    // Hex displays (unused, free for debugging).
+    // Hex displays: DDR3 frame buffer status (see below).
     output logic[7:0] hex_segA, hex_segB,
-    output logic[3:0] hex_gridA, hex_gridB
+    output logic[3:0] hex_gridA, hex_gridB,
+
+    // DDR3 memory, and its own differential reference clock (pins C1/B1).
+    input  logic sys_clk_p, sys_clk_n,
+    output logic[12:0] ddr3_addr,
+    output logic[2:0] ddr3_ba,
+    output logic ddr3_cas_n,
+    output logic ddr3_ck_n,
+    output logic ddr3_ck_p,
+    output logic ddr3_cke,
+    output logic[1:0] ddr3_dm,
+    inout  wire[15:0] ddr3_dq,
+    inout  wire[1:0] ddr3_dqs_n,
+    inout  wire[1:0] ddr3_dqs_p,
+    output logic ddr3_odt,
+    output logic ddr3_ras_n,
+    output logic ddr3_reset_n,
+    output logic ddr3_we_n
 );
     // Scene render interface. It will continuously sweep through all pixels.
     logic render_start, render_done;
@@ -28,15 +45,18 @@ module main(
 
     assign render_start = 1;
 
-    // Renderer reset: the BTN0 input synchronized to clk, so every renderer module
-    // leaves reset on the same clock edge. (The raw button is asynchronous, and its
-    // large fanout is untimed, so modules could leave reset on different cycles and
-    // miss each other's start pulses.) It starts at 1, so the renderer is also reset
-    // when the FPGA is programmed.
+    // DDR3 calibration done (from the MIG, on ui_clk).
+    logic init_calib_complete;
+
+    // Renderer reset: BTN0, or DDR3 not calibrated yet, synchronized to clk, so
+    // every renderer module leaves reset on the same clock edge. (The raw button is
+    // asynchronous, and its large fanout is untimed, so modules could leave reset
+    // on different cycles and miss each other's start pulses.) It starts at 1, so
+    // the renderer is also reset when the FPGA is programmed.
     logic[1:0] reset_sync = 2'b11;
     logic render_reset;
     always_ff @(posedge clk)
-        reset_sync <= {reset_sync[0], reset};
+        reset_sync <= {reset_sync[0], reset || !init_calib_complete};
     assign render_reset = reset_sync[1];
 
     // Camera Y position. Moves once per frame while a button is held.
@@ -57,47 +77,87 @@ module main(
 
     // HDMI pixel clock (25 MHz) and 5x clock, from the clock wizard below.
     logic clk_25MHz, clk_125MHz;
-
-    // Hex displays, left (A) and right (B). Blank (all zeros) for now; drive
-    // hex_digits with any signal to show it while debugging.
-    logic[15:0] hex_digitsA, hex_digitsB;
-    assign hex_digitsA = '0;
-    assign hex_digitsB = '0;
-    hexDriver hexA(.clk(clk), .digits(hex_digitsA), .hex_seg(hex_segA), .hex_grid(hex_gridA));
-    hexDriver hexB(.clk(clk), .digits(hex_digitsB), .hex_seg(hex_segB), .hex_grid(hex_gridB));
-
-    // Frame buffer. Row major [23:0] RGB pixels.
-    logic[16:0] ram_addra, ram_addrb;
-    logic[23:0] ram_dataa, ram_datab;
-    blk_mem_gen_0 render_result(
-        .clka(clk),
-        .ena(1),
-        .wea(px_done),
-        .addra(ram_addra),
-        .dina(ram_dataa),
-        //.douta(port_a_dout),
-
-        .clkb(clk_25MHz),  // Read port on the pixel clock, same as the VGA controller.
-        //.enb(1),
-        //.web(0),
-        .addrb(ram_addrb),
-        //.dinb(port_b_din),
-        .doutb(ram_datab)
-    );
-
-    // Store render results.
-    assign ram_dataa = {render_r, render_g, render_b};
-    assign ram_addra = FRAME_W * px_y + px_x;
-
-
-    // VGA/HDMI output interface.
+    // VGA scan position, from the VGA controller below.
     logic locked, hsync, vsync, vde;
     logic[9:0] drawX, drawY;
+
+    // DDR3 memory controller (MIG IP, set up as in the course's "DDR3 in RTL
+    // designs" document). Its user interface runs on ui_clk.
+    logic ui_clk, ui_rst;
+    logic[26:0] app_addr;
+    logic[2:0] app_cmd;
+    logic app_en, app_rdy;
+    logic[63:0] app_wdf_data, app_rd_data;
+    logic[7:0] app_wdf_mask;
+    logic app_wdf_end, app_wdf_wren, app_wdf_rdy;
+    logic app_rd_data_end, app_rd_data_valid;
+    mig_7series_0 mig(
+        // DDR3 pins.
+        .ddr3_addr(ddr3_addr), .ddr3_ba(ddr3_ba), .ddr3_cas_n(ddr3_cas_n),
+        .ddr3_ck_n(ddr3_ck_n), .ddr3_ck_p(ddr3_ck_p), .ddr3_cke(ddr3_cke),
+        .ddr3_ras_n(ddr3_ras_n), .ddr3_we_n(ddr3_we_n), .ddr3_dq(ddr3_dq),
+        .ddr3_dqs_n(ddr3_dqs_n), .ddr3_dqs_p(ddr3_dqs_p), .ddr3_reset_n(ddr3_reset_n),
+        .ddr3_dm(ddr3_dm), .ddr3_odt(ddr3_odt),
+        .init_calib_complete(init_calib_complete),
+
+        // User interface.
+        .app_addr(app_addr), .app_cmd(app_cmd), .app_en(app_en), .app_rdy(app_rdy),
+        .app_wdf_data(app_wdf_data), .app_wdf_end(app_wdf_end),
+        .app_wdf_wren(app_wdf_wren), .app_wdf_mask(app_wdf_mask), .app_wdf_rdy(app_wdf_rdy),
+        .app_rd_data(app_rd_data), .app_rd_data_end(app_rd_data_end),
+        .app_rd_data_valid(app_rd_data_valid),
+        .app_sr_req(1'b0), .app_ref_req(1'b0), .app_zq_req(1'b0),
+        .app_sr_active(), .app_ref_ack(), .app_zq_ack(),
+        .ui_clk(ui_clk), .ui_clk_sync_rst(ui_rst),
+
+        // Clocks and reset. The reference clock is the board's 100 MHz clock (as in
+        // the course example); BTN0 resets the MIG too.
+        .sys_clk_p(sys_clk_p), .sys_clk_n(sys_clk_n),
+        .clk_ref_i(clk),
+        .device_temp(),
+        .sys_rst(reset)
+    );
+
+    // Frame buffer in DDR3: 640x480, RGB565.
+    logic fb_overflow;
+    logic[7:0] fb_late_lines;
+    logic[15:0] fb_color;
+    ddrFramebuffer framebuffer(
+        .clk(clk), .reset(render_reset),
+        .px_we(px_done), .px_x(px_x), .px_y(px_y),
+        .px_color({render_r[7:3], render_g[7:2], render_b[7:3]}),
+        .overflow(fb_overflow),
+
+        .pix_clk(clk_25MHz), .drawX(drawX), .drawY(drawY),
+        .pix_color(fb_color),
+
+        .ui_clk(ui_clk), .ui_rst(ui_rst), .calib_done(init_calib_complete),
+        .app_addr(app_addr), .app_cmd(app_cmd), .app_en(app_en), .app_rdy(app_rdy),
+        .app_wdf_data(app_wdf_data), .app_wdf_mask(app_wdf_mask),
+        .app_wdf_end(app_wdf_end), .app_wdf_wren(app_wdf_wren), .app_wdf_rdy(app_wdf_rdy),
+        .app_rd_data(app_rd_data), .app_rd_data_valid(app_rd_data_valid),
+        .late_lines(fb_late_lines)
+    );
+
+    // Status on the hex displays, read left to right:
+    //   A: DDR3 calibrated (1 = good), pixel FIFO overflow (0 = good), frame count.
+    //   B: line reads that started late (00 = good), and 00.
+    logic[7:0] frame_count;
+    always_ff @(posedge clk)
+        if (render_done)
+            frame_count <= frame_count + 1;
+    hexDriver hexA(.clk(clk), .digits({3'b0, init_calib_complete, 3'b0, fb_overflow, frame_count}),
+                   .hex_seg(hex_segA), .hex_grid(hex_gridA));
+    hexDriver hexB(.clk(clk), .digits({fb_late_lines, 8'h00}),
+                   .hex_seg(hex_segB), .hex_grid(hex_gridB));
+
+    // VGA/HDMI output interface.
     logic[23:0] draw_rgb;
 
-    // Read render result.
-    assign ram_addrb = FRAME_W * drawY[9:1] + drawX[9:1];
-    assign draw_rgb = vde ? ram_datab : 0;
+    // Frame buffer pixel, RGB565 widened to 8 bits per channel.
+    assign draw_rgb = vde ? {fb_color[15:11], fb_color[15:13],
+                             fb_color[10:5], fb_color[10:9],
+                             fb_color[4:0], fb_color[4:2]} : 0;
 
     /*
     mb_block mb_block_i

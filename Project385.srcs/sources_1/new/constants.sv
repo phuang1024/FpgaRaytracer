@@ -18,12 +18,13 @@ package constants;
 
 
     // Dimensions of render result in pixels.
-    localparam int FRAME_W = 320,
-                   FRAME_H = 240;
+    // 640x480, the full HDMI resolution, stored in the DDR3 frame buffer.
+    localparam int FRAME_W = 640,
+                   FRAME_H = 480;
 
     // Primary ray step size for single pixel. Assume Z = 1.
-    // Hori FOV is 1 rad.
-    localparam q8_16_t PX_ANGLE = 24'h000133;
+    // Same field of view as the old 320x240 render (step 0x133 there).
+    localparam q8_16_t PX_ANGLE = 24'h00009a;
     // Primary ray X and Y components at top left pixel location.
     localparam q8_16_t PRIM_MIN_X = PX_ANGLE * (FRAME_W / 2 - 0.5) * -1,
                        PRIM_MAX_Y = PX_ANGLE * (FRAME_H / 2 - 0.5);
