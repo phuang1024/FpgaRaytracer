@@ -14,6 +14,7 @@ module uint_div #(
 
 
     localparam int ITERS = WIDTH;                 // 24 digits -> 24 steps
+    localparam int STEPS = 2;                     // steps per clock cycle (must divide ITERS). 1 = original speed.
     localparam int CW    = $clog2(ITERS + 1);     // counter bit width
 
     typedef enum logic [1:0] { IDLE, BUSY, FINISH } state_t;
@@ -86,24 +87,31 @@ module uint_div #(
         end
 
         BUSY: begin
-            // Finish shifting A left since its left-most bit just moved into ACC
-            A_next = A << 1;
+            // STEPS steps chained in one cycle. A_next, ACC_next and QUO_next start
+            // as the current values (defaults above), and each step updates them.
+            for (int s = 0; s < STEPS; s++) begin
+                // "Left shift A into ACC. Left shift QUO."
+                ACC_shift = {ACC_next[WIDTH-1:0], A_next[WIDTH-1]};
+                QUO_shift = QUO_next << 1;
+                // Finish shifting A left since its left-most bit just moved into ACC
+                A_next = A_next << 1;
 
-            // "Is ACC >= B?"
-            if (ACC_shift >= {1'b0, B}) begin
-                // Yes: "Subtract B from ACC. Set QUO[0] = 1."
-                ACC_next    = ACC_shift - {1'b0, B};
-                QUO_next    = QUO_shift;
-                QUO_next[0] = 1'b1;
-            end else begin
-                // No: keep shifted ACC and shifted QUO (QUO[0] stays 0)
-                ACC_next = ACC_shift;
-                QUO_next = QUO_shift;
+                // "Is ACC >= B?"
+                if (ACC_shift >= {1'b0, B}) begin
+                    // Yes: "Subtract B from ACC. Set QUO[0] = 1."
+                    ACC_next    = ACC_shift - {1'b0, B};
+                    QUO_next    = QUO_shift;
+                    QUO_next[0] = 1'b1;
+                end else begin
+                    // No: keep shifted ACC and shifted QUO (QUO[0] stays 0)
+                    ACC_next = ACC_shift;
+                    QUO_next = QUO_shift;
+                end
             end
 
-            // Move to the next step; finish after WIDTH steps
+            // Move to the next cycle; finish after WIDTH steps
             count_next = count + CW'(1);
-            if (count == ITERS - 1) begin
+            if (count == ITERS / STEPS - 1) begin
                 state_next = FINISH;
             end
         end

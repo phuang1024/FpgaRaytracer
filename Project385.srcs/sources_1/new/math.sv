@@ -17,6 +17,7 @@ module fx_sqrt (
     localparam int QW    = XW / 2; // root width: 20 bits
     localparam int AW    = QW + 2; // remainder width: 22 bits
     localparam int ITERS = QW;     // 20 iterations
+    localparam int STEPS = 2;      // Iterations per clock cycle (must divide ITERS). 1 = original speed.
 
 
     typedef enum logic [1:0] { IDLE, BUSY, FINISH } state_t;
@@ -25,7 +26,12 @@ module fx_sqrt (
     logic [XW-1:0] X, X_next;
     logic [AW-1:0] A, A_next;
     logic [QW-1:0] Q, Q_next;
-    logic [4:0]    count, count_next;   // counts 0..19
+    logic [4:0]    count, count_next;   // counts 0..ITERS/STEPS-1
+
+    // Working copies for the STEPS iterations done in one cycle.
+    logic [XW-1:0]       x_w;
+    logic [AW-1:0]       a_w;
+    logic [QW-1:0]       q_w;
 
 
     logic [AW-1:0]       A_shift;       // A after shifting in 2 bits of X
@@ -44,9 +50,12 @@ module fx_sqrt (
         done       = 1'b0;
 
 
-        A_shift = {A[AW-3:0], X[XW-1:XW-2]};     // "Left shift X by two places into A"
-        T = {1'b0, A_shift}
-          - {1'b0, Q, 2'b01};              // "Set T = A - {Q,01}" ; (zero-extend both sides to AW+1 bits so T[AW] is the sign bit)
+        // Working values, set in BUSY (defaults here avoid latches).
+        x_w     = X;
+        a_w     = A;
+        q_w     = Q;
+        A_shift = '0;
+        T       = '0;
 
 
 
@@ -67,16 +76,24 @@ module fx_sqrt (
 
 
         BUSY: begin
-            X_next = X << 2;
-            if (T[AW] == 1'b0) begin // T >= 0
-                A_next = T[AW-1:0];
-                Q_next = {Q[QW-2:0], 1'b1};
-            end else begin
-                A_next = A_shift;
-                Q_next = {Q[QW-2:0], 1'b0};
+            // STEPS iterations of the bit-by-bit method, chained in one cycle.
+            for (int s = 0; s < STEPS; s++) begin
+                A_shift = {a_w[AW-3:0], x_w[XW-1:XW-2]};  // "Left shift X by two places into A"
+                T = {1'b0, A_shift} - {1'b0, q_w, 2'b01};  // "Set T = A - {Q,01}"; T[AW] is the sign bit
+                x_w = x_w << 2;
+                if (T[AW] == 1'b0) begin // T >= 0
+                    a_w = T[AW-1:0];
+                    q_w = {q_w[QW-2:0], 1'b1};
+                end else begin
+                    a_w = A_shift;
+                    q_w = {q_w[QW-2:0], 1'b0};
+                end
             end
+            X_next = x_w;
+            A_next = a_w;
+            Q_next = q_w;
             count_next = count + 5'd1;
-            if (count == ITERS - 1) begin
+            if (count == ITERS / STEPS - 1) begin
                 state_next = FINISH;
             end
         end
