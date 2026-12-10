@@ -113,16 +113,14 @@ module fx_sqrt (
 endmodule
 
 
-// Sequential signed Q8.16 multiplier.
+// Pipelined signed Q8.16 multiplier, on the DSP blocks.
 //
-// Shift-and-add over 8-bit digits of b (radix 256), most significant digit first:
-//     acc = (acc << 8) + |a| * digit
-// Each step is one small 24x8 multiply and one 48-bit add, so it fits in one clock
-// cycle, instead of a full 24x24 multiply in one cycle.
-// Magnitudes are multiplied, and the sign is applied at the end.
-// Latency: 5 cycles from start to done.
-// A start pulse that arrives while busy is remembered (start_pending) and run next,
-// so back-to-back requests can never be dropped.
+// A full 24x24 multiply with registers on every stage: inputs, product, and two
+// output stages. Vivado maps this onto two DSP48 blocks and uses their internal
+// pipeline registers, so it meets timing at 100 MHz. (An unregistered 24x24
+// multiply with adds after it is what failed timing before.)
+// Latency: done comes 4 cycles after start, with the result.
+// It takes a new start every cycle: requests are never dropped.
 module fx_mult(
     input  logic   clk, reset,
     input  logic   start,                   // 1-cycle pulse; a and b must be valid this cycle
@@ -132,68 +130,31 @@ module fx_mult(
     output q8_16_t prod,                    // a * b in Q8.16
     output logic signed[47:0] prod_wide     // Full width a * b, Q16.32 (for large products)
 );
-    typedef enum logic [1:0] {
-        S_IDLE,
-        S_BUSY,
-        S_SIGN
-    } state_t;
-    state_t state;
-
-    logic[23:0] a_abs, b_abs;   // Magnitudes. b_abs shifts left one digit per step.
-    logic[47:0] acc;            // Magnitude of the product, built one digit at a time.
-    logic       neg;            // Result is negative.
-    logic[1:0]  count;          // Digit being processed, 0..2.
-    logic       start_pending;  // Start requested while busy.
+    logic signed[23:0] a_r, b_r;
+    logic signed[47:0] m_r, p_r;
+    logic[3:0] valid;  // start, delayed through each stage
 
     assign prod = prod_wide[39:16];
+    assign done = valid[3];
 
     always_ff @(posedge clk) begin
-        done <= 1'b0;
+        a_r <= a;
+        b_r <= b;
+        m_r <= a_r * b_r;
+        p_r <= m_r;
+        prod_wide <= p_r;
 
-        if (reset) begin
-            state <= S_IDLE;
-            start_pending <= 1'b0;
-
-        end else begin
-            if (start && state != S_IDLE)
-                start_pending <= 1'b1;
-
-            case (state)
-                S_IDLE: begin
-                    if (start || start_pending) begin
-                        start_pending <= 1'b0;
-                        a_abs <= a[23] ? -a : a;
-                        b_abs <= b[23] ? -b : b;
-                        neg   <= a[23] ^ b[23];
-                        acc   <= '0;
-                        count <= '0;
-                        state <= S_BUSY;
-                    end
-                end
-
-                S_BUSY: begin
-                    // Shift in the next digit's partial product.
-                    acc   <= (acc << 8) + a_abs * b_abs[23:16];
-                    b_abs <= b_abs << 8;
-                    count <= count + 1;
-                    if (count == 2)
-                        state <= S_SIGN;
-                end
-
-                S_SIGN: begin
-                    prod_wide <= neg ? -acc : acc;
-                    done  <= 1'b1;
-                    state <= S_IDLE;
-                end
-
-                default: state <= S_IDLE;
-            endcase
-        end
+        if (reset)
+            valid <= 0;
+        else
+            valid <= {valid[2:0], start};
     end
 endmodule
 
 
-// Dot product of two vectors, using one sequential multiplier for x, y, then z.
+// Dot product of two vectors, with one pipelined multiplier.
+// The x, y and z products are started on three cycles in a row, and summed as
+// they come out, so a dot product takes 8 cycles.
 // a and b must stay valid until done.
 // A start pulse that arrives while busy is remembered (start_pending) and run next,
 // so back-to-back requests can never be dropped.
@@ -207,9 +168,9 @@ module fx_dot(
 );
     typedef enum logic [1:0] {
         S_IDLE,
-        S_MUL_X,
         S_MUL_Y,
-        S_MUL_Z
+        S_MUL_Z,
+        S_SUM
     } state_t;
     state_t state;
 
@@ -221,6 +182,7 @@ module fx_dot(
         .*
     );
 
+    logic[1:0] n_sum;     // Products summed so far.
     logic start_pending;  // Start requested while busy.
 
     always_ff @(posedge clk) begin
@@ -243,34 +205,37 @@ module fx_dot(
                         mult_a     <= a.x;
                         mult_b     <= b.x;
                         mult_start <= 1'b1;
-                        state      <= S_MUL_X;
-                    end
-                end
-                S_MUL_X: begin
-                    if (mult_done) begin
-                        // a.y * b.y
-                        prod       <= mult_prod;
-                        mult_a     <= a.y;
-                        mult_b     <= b.y;
-                        mult_start <= 1'b1;
+                        n_sum      <= 0;
                         state      <= S_MUL_Y;
                     end
                 end
                 S_MUL_Y: begin
-                    if (mult_done) begin
-                        // a.z * b.z
-                        prod       <= prod + mult_prod;
-                        mult_a     <= a.z;
-                        mult_b     <= b.z;
-                        mult_start <= 1'b1;
-                        state      <= S_MUL_Z;
-                    end
+                    // a.y * b.y, the next cycle.
+                    mult_a     <= a.y;
+                    mult_b     <= b.y;
+                    mult_start <= 1'b1;
+                    state      <= S_MUL_Z;
                 end
                 S_MUL_Z: begin
+                    // a.z * b.z, the next cycle.
+                    mult_a     <= a.z;
+                    mult_b     <= b.z;
+                    mult_start <= 1'b1;
+                    state      <= S_SUM;
+                end
+                S_SUM: begin
+                    // The products arrive on three cycles in a row.
                     if (mult_done) begin
-                        prod  <= prod + mult_prod;
-                        done  <= 1'b1;
-                        state <= S_IDLE;
+                        n_sum <= n_sum + 1;
+                        if (n_sum == 2) begin
+                            prod  <= prod + mult_prod;
+                            done  <= 1'b1;
+                            state <= S_IDLE;
+                        end else if (n_sum == 1) begin
+                            prod <= prod + mult_prod;
+                        end else begin
+                            prod <= mult_prod;
+                        end
                     end
                 end
                 default: state <= S_IDLE;
