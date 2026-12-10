@@ -43,8 +43,18 @@ package constants;
     // Ambient light level (0.25). Diffuse light adds up to 1 - AMBIENT on top.
     localparam q8_16_t AMBIENT = 24'h004000;
 
-    // Sphere material: 1 = glass, 0 = mirror.
-    localparam logic SPHERE_GLASS = 1;
+    // Spheres, all of radius 1, resting on the floor:
+    //   0: glass at (0, 0, 1)
+    //   1: mirror at (-2, 2, 1)
+    //   2: solid green, diffuse, at (2, 2, 1)
+    localparam int NUM_SPHERES = 3;
+    localparam q8_16_t SPH0_X = 24'h000000, SPH0_Y = 24'h000000, SPH0_Z = 24'h010000;
+    localparam q8_16_t SPH1_X = 24'hfe0000, SPH1_Y = 24'h020000, SPH1_Z = 24'h010000;
+    localparam q8_16_t SPH2_X = 24'h020000, SPH2_Y = 24'h020000, SPH2_Z = 24'h010000;
+    localparam logic[1:0] GLASS_ID = 0, MIRROR_ID = 1, DIFFUSE_ID = 2;
+    // Most bounces (mirror reflections and glass passes) per pixel. A ray still
+    // bouncing after this many is drawn black.
+    localparam int MAX_BOUNCES = 4;
     // Glass index of refraction (1.5), its inverse, and their squares.
     localparam q8_16_t GLASS_IOR = 24'h018000, GLASS_IOR2 = 24'h024000;
     localparam q8_16_t GLASS_ETA = 24'h00aaab, GLASS_ETA2 = 24'h0071c7;

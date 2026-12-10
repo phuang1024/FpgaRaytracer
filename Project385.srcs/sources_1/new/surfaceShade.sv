@@ -1,23 +1,24 @@
-// Diffuse shading of a point on the floor plane, with a shadow from the sphere.
+// Diffuse shading of a surface point, with shadows from the spheres.
 //
 // level = AMBIENT + (1 - AMBIENT) * cos(angle to light), or just AMBIENT in shadow.
-// With l = LIGHT - loc and the plane normal (0, 0, 1): cos = l.z / |l|.
+// With l = LIGHT - loc and the unit normal n: cos = l.n / |l|, and 0 if the
+// surface faces away from the light.
 // AMBIENT is 0.25, so (1 - AMBIENT) * cos = cos - cos/4, a shift instead of a multiply.
 //
 // Shadow: a ray from loc toward the light (direction l/2, to keep the sphere math
-// in range) is tested against the sphere. It is blocked if it hits before the
+// in range) is tested against the spheres. It is blocked if it hits before the
 // light, at t < 2. The light math and the shadow test run in parallel.
-// loc must stay valid until done.
+// loc and nrm must stay valid until done.
 
 import constants::*;
 
 
-module planeShade(
+module surfaceShade(
     input logic clk, reset,
     input logic start,
     output logic done,
 
-    input vec3 loc,              // Point on the plane (z = 0).
+    input vec3 loc, nrm,         // Surface point and its unit normal.
     output logic[7:0] level      // Brightness, 0-255.
 );
     typedef enum logic[2:0] {
@@ -25,6 +26,7 @@ module planeShade(
         S_START,
         S_LEN_DOT,
         S_LEN_SQRT,
+        S_LN_DOT,
         S_COS_DIV,
         S_WAIT_SHADOW
     } state_t;
@@ -36,12 +38,13 @@ module planeShade(
     assign l_half.y = {l.y[23], l.y[23:1]};
     assign l_half.z = {l.z[23], l.z[23:1]};
 
-    // |l| = sqrt(l.l)
+    // |l| = sqrt(l.l), then l.n
     logic dot_start, dot_done;
+    vec3 dot_b;
     q8_16_t dot_prod;
     fx_dot dotter(
         .start(dot_start), .done(dot_done),
-        .a(l), .b(l), .prod(dot_prod),
+        .a(l), .b(dot_b), .prod(dot_prod),
         .*
     );
 
@@ -53,7 +56,7 @@ module planeShade(
         .*
     );
 
-    // cos = l.z / |l|
+    // cos = l.n / |l|
     logic div_start, div_done;
     q8_16_t div_a, div_b, div_q, div_r;
     logic div_overflow;
@@ -64,14 +67,14 @@ module planeShade(
         .*
     );
 
-    // Shadow ray against the sphere.
+    // Shadow ray against the spheres.
     logic shadow_start, shadow_done;
     sect_if shadow_sect;
     q8_16_t shadow_dist;
-    sphereSect shadowSect(
+    spheresSect shadowSect(
         .start(shadow_start), .done(shadow_done),
-        .sect(shadow_sect), .t_hit(shadow_dist),
-        .ray_org(loc), .ray_dir(l_half), .far(1'b0),
+        .ray_org(loc), .ray_dir(l_half), .far(1'b0), .far_id(2'd0),
+        .sect(shadow_sect), .t_hit(shadow_dist), .id(),
         .*
     );
 
@@ -111,6 +114,7 @@ module planeShade(
             end else if (state == S_START) begin
                 // l is ready. Start l.l and the shadow test.
                 state <= S_LEN_DOT;
+                dot_b <= l;
                 dot_start <= 1;
                 shadow_start <= 1;
                 shadow_busy <= 1;
@@ -124,10 +128,24 @@ module planeShade(
 
             end else if (state == S_LEN_SQRT) begin
                 if (sqrt_done) begin
-                    state <= S_COS_DIV;
-                    div_a <= l.z;
-                    div_b <= sqrt_root;
-                    div_start <= 1;
+                    // l.n
+                    state <= S_LN_DOT;
+                    dot_b <= nrm;
+                    dot_start <= 1;
+                end
+
+            end else if (state == S_LN_DOT) begin
+                if (dot_done) begin
+                    if (dot_prod[23] || dot_prod == 0) begin
+                        // Facing away from the light.
+                        state <= S_WAIT_SHADOW;
+                        cosine <= 0;
+                    end else begin
+                        state <= S_COS_DIV;
+                        div_a <= dot_prod;
+                        div_b <= sqrt_root;
+                        div_start <= 1;
+                    end
                 end
 
             end else if (state == S_COS_DIV) begin

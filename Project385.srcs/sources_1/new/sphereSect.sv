@@ -18,8 +18,10 @@
 import constants::*;
 
 
-// TODO hardcoded sphere at (0, 0, 1) radius 1.
-module sphereSect(
+// Sphere of radius 1 centered at (SPH_X, SPH_Y, SPH_Z).
+module sphereSect #(
+    parameter q8_16_t SPH_X = 0, SPH_Y = 0, SPH_Z = 24'h010000
+) (
     input logic clk, reset,
     input logic start,
     output logic done,
@@ -30,7 +32,6 @@ module sphereSect(
     input vec3 ray_org, ray_dir,
     input logic far  // Find the exit point of a ray starting inside the sphere.
 );
-    localparam q8_16_t SPH_X = 0, SPH_Y = 0, SPH_Z = 24'h010000;
     localparam q8_16_t SPH_R2 = 24'h010000;  // Radius squared.
 
     typedef enum logic[3:0] {

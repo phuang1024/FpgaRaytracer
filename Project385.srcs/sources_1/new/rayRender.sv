@@ -1,13 +1,15 @@
 // This rendering core renders a given primary ray.
 // It computes bounces and interactions with the scene.
 //
-// The sphere is glass (or a perfect mirror, see SPHERE_GLASS in constants):
-// - Glass: the ray is refracted into the sphere, traced to where it leaves,
-//   and refracted out again. A little white (GLASS_ALBEDO) is mixed in.
-// - Mirror: the ray is reflected once, r = d - 2(d.n)n.
-// Either way, the new ray is then traced against the plane. The pixel takes the
-// color of whatever the last ray hits: the checkerboard plane, lit by planeShade
-// (ambient + point light, with the sphere's shadow), or black for the void.
+// The ray is traced against the plane and every sphere, and the closest hit
+// decides what happens next:
+// - Plane: diffuse checkerboard, lit by surfaceShade.
+// - Diffuse sphere: solid green, lit by surfaceShade.
+// - Mirror sphere: reflected, r = d - 2(d.n)n, and traced again.
+// - Glass sphere: refracted in, traced to where it leaves the sphere, refracted
+//   out, and traced again. A little white (glass albedo) is mixed into the pixel.
+// - Nothing: black (the void).
+// After MAX_BOUNCES reflections or glass passes, the pixel is black.
 
 import constants::*;
 
@@ -28,48 +30,58 @@ module rayRender(
         S_IDLE,
         S_DONE,
 
-        SECT,
+        TRACE,
+        HIT,
         REFLECT,
         REFRACT_IN,
         GLASS_SECT,
         REFRACT_OUT,
-        BOUNCE,
         SHADE
     } state_t;
     state_t state;
 
     // Current ray. Held in registers while the intersection modules run.
     vec3 ray_org, ray_dir;
-    // The ray went through the glass sphere (mix in its albedo).
-    logic through_glass;
+    logic[2:0] bounces;     // Reflections and glass passes so far.
+    logic through_glass;    // The ray went through glass (mix in its albedo).
 
-    logic plane_start, plane_sect_done;
+    // Closest hit, and what was hit.
+    sect_if hit;
+    logic hit_plane;
+    logic[1:0] hit_id;      // Sphere id, if not the plane.
+
+    logic plane_start, plane_done;
     sect_if plane_sect;
+    q8_16_t plane_t;
     planeSect planeSect(
         .start(plane_start),
-        .done(plane_sect_done),
+        .done(plane_done),
         .sect(plane_sect),
+        .t_hit(plane_t),
         .*
     );
 
-    logic sphere_start, sphere_sect_done;
-    logic sphere_far;  // Trace from inside the sphere to where the ray leaves it.
-    sect_if sphere_sect;
-    sphereSect sphereSect(
-        .start(sphere_start),
-        .done(sphere_sect_done),
-        .sect(sphere_sect),
-        .t_hit(),
-        .far(sphere_far),
+    logic spheres_start, spheres_done;
+    logic spheres_far;      // Trace from inside sphere hit_id to where the ray leaves it.
+    sect_if spheres_sect;
+    q8_16_t spheres_t;
+    logic[1:0] spheres_id;
+    spheresSect spheres(
+        .start(spheres_start),
+        .done(spheres_done),
+        .far(spheres_far), .far_id(hit_id),
+        .sect(spheres_sect),
+        .t_hit(spheres_t),
+        .id(spheres_id),
         .*
     );
 
-    // Lighting of the plane hit point.
+    // Lighting of the hit point.
     logic shade_start, shade_done;
     logic[7:0] shade_level;
-    planeShade shader(
+    surfaceShade shader(
         .start(shade_start), .done(shade_done),
-        .loc(plane_sect.loc), .level(shade_level),
+        .loc(hit.loc), .nrm(hit.nrm), .level(shade_level),
         .*
     );
 
@@ -78,7 +90,7 @@ module rayRender(
     vec3 reflect_dir;
     reflectRay reflector(
         .start(reflect_start), .done(reflect_done),
-        .d(ray_dir), .n(sphere_sect.nrm), .r(reflect_dir),
+        .d(ray_dir), .n(hit.nrm), .r(reflect_dir),
         .*
     );
 
@@ -87,23 +99,28 @@ module rayRender(
     vec3 refract_dir;
     refractRay refractor(
         .start(refract_start), .done(refract_done),
-        .d(ray_dir), .n(sphere_sect.nrm), .t(refract_dir),
+        .d(ray_dir), .n(hit.nrm), .t(refract_dir),
         .*
     );
 
     // Intersection modules still running.
-    logic plane_busy, sphere_busy;
+    logic plane_busy, spheres_busy;
 
     // Pixel color before the glass albedo.
-    logic[7:0] base_r, base_b;
+    logic[7:0] base_r, base_g, base_b;
     always_comb begin
         base_r = 0;
+        base_g = 0;
         base_b = 0;
-        if (plane_sect.sect) begin
-            if (plane_sect.loc.x[16] ^ plane_sect.loc.y[16])
+        if (hit.sect && hit_plane) begin
+            // Checkerboard.
+            if (hit.loc.x[16] ^ hit.loc.y[16])
                 base_r = shade_level;
             else
                 base_b = shade_level;
+        end else if (hit.sect) begin
+            // Diffuse sphere. (Mirror and glass never end a ray.)
+            base_g = shade_level;
         end
     end
 
@@ -115,7 +132,7 @@ module rayRender(
     always_ff @(posedge clk) begin
         done <= 0;
         plane_start <= 0;
-        sphere_start <= 0;
+        spheres_start <= 0;
         shade_start <= 0;
         reflect_start <= 0;
         refract_start <= 0;
@@ -128,86 +145,104 @@ module rayRender(
 
         end else if (state == S_IDLE) begin
             if (start) begin
-                // Primary ray from the camera, against both objects.
-                state <= SECT;
+                // Primary ray from the camera.
+                state <= TRACE;
                 ray_org.x <= CAM_X;
                 ray_org.y <= cam_y;
                 ray_org.z <= CAM_Z;
                 ray_dir <= primary;
+                bounces <= 0;
                 through_glass <= 0;
-                sphere_far <= 0;
+                spheres_far <= 0;
                 plane_start <= 1;
-                sphere_start <= 1;
+                spheres_start <= 1;
                 plane_busy <= 1;
-                sphere_busy <= 1;
+                spheres_busy <= 1;
             end
 
-        end else if (state == SECT) begin
-            // Wait for both intersections.
-            if (plane_sect_done)
+        end else if (state == TRACE) begin
+            // Wait for the plane and the spheres.
+            if (plane_done)
                 plane_busy <= 0;
-            if (sphere_sect_done)
-                sphere_busy <= 0;
-            if (!plane_busy && !sphere_busy) begin
-                // The sphere sits on the floor, so if a ray hits both, the sphere is closer.
-                if (sphere_sect.sect && SPHERE_GLASS) begin
-                    state <= REFRACT_IN;
-                    refract_start <= 1;
-                end else if (sphere_sect.sect) begin
-                    state <= REFLECT;
-                    reflect_start <= 1;
-                end else if (plane_sect.sect) begin
-                    state <= SHADE;
-                    shade_start <= 1;
+            if (spheres_done)
+                spheres_busy <= 0;
+            if (!plane_busy && !spheres_busy) begin
+                // Closest hit. Every t of a hit is positive, so an unsigned compare is safe.
+                state <= HIT;
+                if (spheres_sect.sect && (!plane_sect.sect
+                        || unsigned'(spheres_t) < unsigned'(plane_t))) begin
+                    hit <= spheres_sect;
+                    hit_plane <= 0;
+                    hit_id <= spheres_id;
                 end else begin
-                    state <= S_DONE;
+                    hit <= plane_sect;
+                    hit_plane <= 1;
                 end
+            end
+
+        end else if (state == HIT) begin
+            if (!hit.sect) begin
+                // The void.
+                state <= S_DONE;
+            end else if (hit_plane || hit_id == DIFFUSE_ID) begin
+                state <= SHADE;
+                shade_start <= 1;
+            end else if (bounces == 3'(MAX_BOUNCES)) begin
+                // Too many bounces: give up, black.
+                state <= S_DONE;
+                hit.sect <= 0;
+            end else if (hit_id == MIRROR_ID) begin
+                state <= REFLECT;
+                reflect_start <= 1;
+            end else begin
+                state <= REFRACT_IN;
+                refract_start <= 1;
             end
 
         end else if (state == REFLECT) begin
             if (reflect_done) begin
-                // Bounce: trace the reflected ray from the hit point against the plane.
-                state <= BOUNCE;
-                ray_org <= sphere_sect.loc;
+                // Trace the reflected ray from the hit point.
+                state <= TRACE;
+                ray_org <= hit.loc;
                 ray_dir <= reflect_dir;
+                bounces <= bounces + 1;
                 plane_start <= 1;
+                spheres_start <= 1;
+                plane_busy <= 1;
+                spheres_busy <= 1;
             end
 
         end else if (state == REFRACT_IN) begin
             if (refract_done) begin
                 // Trace the refracted ray inside the sphere to where it leaves.
                 state <= GLASS_SECT;
-                ray_org <= sphere_sect.loc;
+                ray_org <= hit.loc;
                 ray_dir <= refract_dir;
                 through_glass <= 1;
-                sphere_far <= 1;
-                sphere_start <= 1;
+                spheres_far <= 1;
+                spheres_start <= 1;
             end
 
         end else if (state == GLASS_SECT) begin
-            if (sphere_sect_done) begin
+            if (spheres_done) begin
                 // Refract out at the exit point.
                 state <= REFRACT_OUT;
+                hit <= spheres_sect;
+                spheres_far <= 0;
                 refract_start <= 1;
             end
 
         end else if (state == REFRACT_OUT) begin
             if (refract_done) begin
-                // Trace the ray leaving the glass against the plane.
-                state <= BOUNCE;
-                ray_org <= sphere_sect.loc;
+                // Trace the ray leaving the glass.
+                state <= TRACE;
+                ray_org <= hit.loc;
                 ray_dir <= refract_dir;
+                bounces <= bounces + 1;
                 plane_start <= 1;
-            end
-
-        end else if (state == BOUNCE) begin
-            if (plane_sect_done) begin
-                if (plane_sect.sect) begin
-                    state <= SHADE;
-                    shade_start <= 1;
-                end else begin
-                    state <= S_DONE;
-                end
+                spheres_start <= 1;
+                plane_busy <= 1;
+                spheres_busy <= 1;
             end
 
         end else if (state == SHADE) begin
@@ -217,15 +252,13 @@ module rayRender(
         end else if (state == S_DONE) begin
             state <= S_IDLE;
             done <= 1;
-
-            // Shaded checkerboard where the (last) ray hits the plane, else black.
             if (through_glass) begin
                 out_r <= glass_mix(base_r);
-                out_g <= glass_mix(8'd0);
+                out_g <= glass_mix(base_g);
                 out_b <= glass_mix(base_b);
             end else begin
                 out_r <= base_r;
-                out_g <= 0;
+                out_g <= base_g;
                 out_b <= base_b;
             end
         end

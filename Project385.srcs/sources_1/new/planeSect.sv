@@ -12,6 +12,7 @@ module planeSect(
     output logic done,
 
     output sect_if sect,
+    output q8_16_t t_hit,  // t of the hit, valid when sect.sect is 1.
 
     input vec3 ray_org, ray_dir
 );
@@ -46,6 +47,7 @@ module planeSect(
     );
     // Distance along ray (-Oz / Dz), registered so the multiply starts from a register.
     q8_16_t t;
+    assign t_hit = t;
 
     always_ff @(posedge clk) begin
         done <= 0;
