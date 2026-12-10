@@ -7,6 +7,14 @@ module main(
     // Buttons to move camera forward (+Y) and backward (-Y).
     input logic btn_fwd, btn_back,
 
+    // USB keyboard (MAX3421E on SPI), from lab 6.2.
+    input logic[0:0] gpio_usb_int_tri_i,
+    output logic gpio_usb_rst_tri_o,
+    input logic usb_spi_miso,
+    output logic usb_spi_mosi,
+    output logic usb_spi_sclk,
+    output logic usb_spi_ss,
+
     //UART
     input logic uart_rtl_0_rxd,
     output logic uart_rtl_0_txd,
@@ -59,7 +67,8 @@ module main(
         reset_sync <= {reset_sync[0], reset || !init_calib_complete};
     assign render_reset = reset_sync[1];
 
-    // Camera Y position. Moves once per frame while a button is held.
+    // Fallback camera Y position, without the keyboard. Moves once per frame
+    // while a button is held.
     q8_16_t cam_y;
     logic[1:0] btn_fwd_s, btn_back_s;  // Buttons synchronized to clk.
     always_ff @(posedge clk) begin
@@ -73,6 +82,52 @@ module main(
         else if (render_done && btn_back_s[1])
             cam_y <= cam_y - CAM_STEP;
     end
+
+    // Camera from the MicroBlaze (keyboard control, see software/camera_main.c).
+    // The C code writes two 32-bit GPIO words (the lab 6.2 keycode GPIO):
+    //   cam_word0 = {x, y}            each Q8.8 (16 bits)
+    //   cam_word1 = {active, 7'b0, z, yaw}   z Q8.8, yaw 0-255 (360/256 degrees per step)
+    // active (bit 31) is 1 once the C code runs. Until then, the buttons move the camera.
+    logic[31:0] cam_word0_gpio, cam_word1_gpio;  // From the MicroBlaze (same 100 MHz clock).
+    logic[31:0] cam_word0, cam_word1;            // Registered.
+    logic kb_active;
+    vec3 cam_org;
+    logic[7:0] cam_yaw;
+    always_ff @(posedge clk) begin
+        cam_word0 <= cam_word0_gpio;
+        cam_word1 <= cam_word1_gpio;
+    end
+    assign kb_active = cam_word1[31];
+
+    mb_usb mb_block_i(
+        .clk_100MHz(clk),
+        .reset_rtl_0(~reset),  // Block designs expect an active low reset.
+        .gpio_usb_int_tri_i(gpio_usb_int_tri_i),
+        .gpio_usb_rst_tri_o(gpio_usb_rst_tri_o),
+        .gpio_usb_keycode_0_tri_o(cam_word0_gpio),
+        .gpio_usb_keycode_1_tri_o(cam_word1_gpio),
+        .usb_spi_miso(usb_spi_miso),
+        .usb_spi_mosi(usb_spi_mosi),
+        .usb_spi_sclk(usb_spi_sclk),
+        .usb_spi_ss(usb_spi_ss),
+        .uart_rtl_0_rxd(uart_rtl_0_rxd),
+        .uart_rtl_0_txd(uart_rtl_0_txd)
+    );
+
+    always_comb begin
+        if (kb_active) begin
+            cam_org.x = {cam_word0[31:16], 8'h00};
+            cam_org.y = {cam_word0[15:0], 8'h00};
+            cam_org.z = {cam_word1[23:8], 8'h00};
+            cam_yaw = cam_word1[7:0];
+        end else begin
+            cam_org.x = CAM_X;
+            cam_org.y = cam_y;
+            cam_org.z = CAM_Z;
+            cam_yaw = 0;
+        end
+    end
+
     sceneRender renderer(.reset(render_reset), .start(render_start), .done(render_done), .*);
 
     // HDMI pixel clock (25 MHz) and 5x clock, from the clock wizard below.
@@ -141,14 +196,14 @@ module main(
 
     // Status on the hex displays, read left to right:
     //   A: DDR3 calibrated (1 = good), pixel FIFO overflow (0 = good), frame count.
-    //   B: line reads that started late (00 = good), and 00.
+    //   B: line reads that started late (00 = good), and the camera turn (yaw).
     logic[7:0] frame_count;
     always_ff @(posedge clk)
         if (render_done)
             frame_count <= frame_count + 1;
     hexDriver hexA(.clk(clk), .digits({3'b0, init_calib_complete, 3'b0, fb_overflow, frame_count}),
                    .hex_seg(hex_segA), .hex_grid(hex_gridA));
-    hexDriver hexB(.clk(clk), .digits({fb_late_lines, 8'h00}),
+    hexDriver hexB(.clk(clk), .digits({fb_late_lines, cam_yaw}),
                    .hex_seg(hex_segB), .hex_grid(hex_gridB));
 
     // VGA/HDMI output interface.
@@ -158,14 +213,6 @@ module main(
     assign draw_rgb = vde ? {fb_color[15:11], fb_color[15:13],
                              fb_color[10:5], fb_color[10:9],
                              fb_color[4:0], fb_color[4:2]} : 0;
-
-    /*
-    mb_block mb_block_i
-       (.clk_100MHz(clk),
-        .reset_rtl_0(~reset),
-        .uart_rtl_0_rxd(uart_rtl_0_rxd),
-        .uart_rtl_0_txd(uart_rtl_0_txd));
-    */
 
     //clock wizard configured with a 1x and 5x clock for HDMI
     clk_wiz_0 clk_wiz (

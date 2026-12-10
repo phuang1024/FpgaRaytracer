@@ -23,8 +23,8 @@ module rayRender(
 
     // Primary ray to render.
     input vec3 primary,
-    // Camera Y position.
-    input q8_16_t cam_y,
+    // Camera position.
+    input vec3 cam_org,
 
     output logic[7:0] out_r, out_g, out_b
 );
@@ -207,9 +207,7 @@ module rayRender(
             if (start) begin
                 // Primary ray from the camera.
                 state <= TRACE;
-                ray_org.x <= CAM_X;
-                ray_org.y <= cam_y;
-                ray_org.z <= CAM_Z;
+                ray_org <= cam_org;
                 ray_dir <= primary;
                 bounces <= 0;
                 through_glass <= 0;

@@ -7,7 +7,9 @@ module tb_render();
     logic[9:0] px_x, px_y;
     logic[7:0] render_r, render_g, render_b;
     logic px_done;
-    q8_16_t cam_y = CAM_Y;
+    // Camera: the start view. Set cam_yaw (0-255, 360/256 degrees per step) to turn it.
+    vec3 cam_org = '{CAM_X, CAM_Y, CAM_Z};
+    logic[7:0] cam_yaw = 0;
     sceneRender dut(.*);
     //main main(clk, reset, 0);
 
