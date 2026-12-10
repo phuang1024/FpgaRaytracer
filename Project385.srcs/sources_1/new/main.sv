@@ -29,6 +29,17 @@ module main(
 
     assign render_start = 1;
 
+    // Renderer reset: the BTN0 input synchronized to clk, so every renderer module
+    // leaves reset on the same clock edge. (The raw button is asynchronous, and its
+    // large fanout is untimed, so modules could leave reset on different cycles and
+    // miss each other's start pulses.) It starts at 1, so the renderer is also reset
+    // when the FPGA is programmed.
+    logic[1:0] reset_sync = 2'b11;
+    logic render_reset;
+    always_ff @(posedge clk)
+        reset_sync <= {reset_sync[0], reset};
+    assign render_reset = reset_sync[1];
+
     // Camera Y position. Moves once per frame while a button is held.
     q8_16_t cam_y;
     logic[1:0] btn_fwd_s, btn_back_s;  // Buttons synchronized to clk.
@@ -36,14 +47,14 @@ module main(
         btn_fwd_s <= {btn_fwd_s[0], btn_fwd};
         btn_back_s <= {btn_back_s[0], btn_back};
 
-        if (reset)
+        if (render_reset)
             cam_y <= CAM_Y;
         else if (render_done && btn_fwd_s[1])
             cam_y <= cam_y + CAM_STEP;
         else if (render_done && btn_back_s[1])
             cam_y <= cam_y - CAM_STEP;
     end
-    sceneRender renderer(.start(render_start), .done(render_done), .*);
+    sceneRender renderer(.reset(render_reset), .start(render_start), .done(render_done), .*);
 
     // HDMI pixel clock (25 MHz) and 5x clock, from the clock wizard below.
     logic clk_25MHz, clk_125MHz;
