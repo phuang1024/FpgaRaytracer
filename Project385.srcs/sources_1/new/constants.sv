@@ -32,5 +32,8 @@ package constants;
     // Scene objects.
     // Cam location = (0, -3, 1).
     // Cam is facing +y.
+    // CAM_Y is the starting value; the camera Y is a register in main, moved by buttons.
     localparam q8_16_t CAM_X = 0, CAM_Y = 24'hfc0000, CAM_Z = 24'h010000;
+    // Camera Y movement per frame while a button is held.
+    localparam q8_16_t CAM_STEP = 24'h000ccc;  // 0.05
 endpackage

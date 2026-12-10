@@ -11,7 +11,8 @@ module planeSect(
 
     output sect_if sect,
 
-    input vec3 primary
+    input vec3 primary,
+    input q8_16_t cam_y
 );
     typedef enum logic[2:0] {
         S_IDLE,
@@ -72,7 +73,7 @@ module planeSect(
             state <= S3;
 
             // Calculate XY intersection coords.
-            sect.loc.y <= t + CAM_Y;
+            sect.loc.y <= t + cam_y;
             sect_x_tmp = t * primary.x;
             sect.loc.x <= sect_x_tmp[39:16] + CAM_X;
             sect.loc.z <= 0;

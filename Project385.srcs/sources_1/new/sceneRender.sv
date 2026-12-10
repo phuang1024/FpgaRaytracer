@@ -10,6 +10,9 @@ module sceneRender(
     input logic start,
     output logic done,
 
+    // Camera Y position.
+    input q8_16_t cam_y,
+
     output logic[9:0] px_x, px_y,
     output logic[7:0] render_r, render_g, render_b,
     output logic px_done
@@ -34,6 +37,7 @@ module sceneRender(
         .clk(clk), .reset(reset),
         .start(core_start), .done(core_done),
         .primary(primary),
+        .cam_y(cam_y),
         .out_r(render_r), .out_g(render_g), .out_b(render_b)
     );
 

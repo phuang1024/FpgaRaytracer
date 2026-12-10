@@ -11,6 +11,8 @@ module rayRender(
 
     // Primary ray to render.
     input vec3 primary,
+    // Camera Y position.
+    input q8_16_t cam_y,
 
     output logic[7:0] out_r, out_g, out_b
 );

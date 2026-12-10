@@ -4,6 +4,8 @@ import constants::*;
 
 module main(
     input logic clk, reset,
+    // Buttons to move camera forward (+Y) and backward (-Y).
+    input logic btn_fwd, btn_back,
 
     //UART
     input logic uart_rtl_0_rxd,
@@ -21,6 +23,21 @@ module main(
     logic px_done;
 
     assign render_start = 1;
+
+    // Camera Y position. Moves once per frame while a button is held.
+    q8_16_t cam_y;
+    logic[1:0] btn_fwd_s, btn_back_s;  // Buttons synchronized to clk.
+    always_ff @(posedge clk) begin
+        btn_fwd_s <= {btn_fwd_s[0], btn_fwd};
+        btn_back_s <= {btn_back_s[0], btn_back};
+
+        if (reset)
+            cam_y <= CAM_Y;
+        else if (render_done && btn_fwd_s[1])
+            cam_y <= cam_y + CAM_STEP;
+        else if (render_done && btn_back_s[1])
+            cam_y <= cam_y - CAM_STEP;
+    end
     sceneRender renderer(.start(render_start), .done(render_done), .*);
 
     // Frame buffer. Row major [23:0] RGB pixels.
