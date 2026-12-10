@@ -6,7 +6,10 @@
 //     t = (-b - sqrt(b^2 - a*c)) / a
 // On a hit, outputs the hit point loc = O + tD and the normal nrm = loc - C
 // (unit length, since r = 1), and t as t_hit.
-// Assumes the ray origin is outside the sphere. The ray must stay valid until done.
+// If far is 0, the ray origin must be outside the sphere, and the near hit is found.
+// If far is 1, the origin is inside (or on) the sphere, and the far hit
+// t = (-b + sqrt(b^2 - a*c)) / a is found: where the ray leaves the sphere.
+// The ray must stay valid until done.
 // All multiplies go through sequential modules (fx_dot, fx_mult), one at a time.
 // Signs are tested with the sign bit (x[23]) instead of comparing against 0.
 // On the board, Vivado built "dot_prod >= 0" as an unsigned compare, so b = -4
@@ -24,7 +27,8 @@ module sphereSect(
     output sect_if sect,
     output q8_16_t t_hit,  // t of the hit, valid when sect.sect is 1.
 
-    input vec3 ray_org, ray_dir
+    input vec3 ray_org, ray_dir,
+    input logic far  // Find the exit point of a ray starting inside the sphere.
 );
     localparam q8_16_t SPH_X = 0, SPH_Y = 0, SPH_Z = 24'h010000;
     localparam q8_16_t SPH_R2 = 24'h010000;  // Radius squared.
@@ -130,7 +134,7 @@ module sphereSect(
         end else if (state == S_DOT_B) begin
             if (dot_done) begin
                 b <= dot_prod;
-                if (!dot_prod[23]) begin  // b >= 0 (sign bit, see note at top)
+                if (!dot_prod[23] && !far) begin  // b >= 0 (sign bit, see note at top)
                     // Sphere is behind the ray.
                     state <= S_DONE;
                     sect.sect <= 0;
@@ -181,9 +185,9 @@ module sphereSect(
 
         end else if (state == S_SQRT) begin
             if (sqrt_done) begin
-                // t = (-b - sqrt(disc)) / a
+                // t = (-b - sqrt(disc)) / a, or (-b + sqrt(disc)) / a for the far hit.
                 state <= S_DIV;
-                div_a <= -b - sqrt_root;
+                div_a <= far ? -b + sqrt_root : -b - sqrt_root;
                 div_b <= a;
                 div_start <= 1;
             end

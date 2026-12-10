@@ -71,7 +71,7 @@ module planeShade(
     sphereSect shadowSect(
         .start(shadow_start), .done(shadow_done),
         .sect(shadow_sect), .t_hit(shadow_dist),
-        .ray_org(loc), .ray_dir(l_half),
+        .ray_org(loc), .ray_dir(l_half), .far(1'b0),
         .*
     );
 

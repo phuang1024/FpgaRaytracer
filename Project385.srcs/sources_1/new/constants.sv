@@ -42,4 +42,10 @@ package constants;
     localparam q8_16_t LIGHT_X = 24'hfe0000, LIGHT_Y = 24'hfe0000, LIGHT_Z = 24'h040000;
     // Ambient light level (0.25). Diffuse light adds up to 1 - AMBIENT on top.
     localparam q8_16_t AMBIENT = 24'h004000;
+
+    // Sphere material: 1 = glass, 0 = mirror.
+    localparam logic SPHERE_GLASS = 1;
+    // Glass index of refraction (1.5), its inverse, and their squares.
+    localparam q8_16_t GLASS_IOR = 24'h018000, GLASS_IOR2 = 24'h024000;
+    localparam q8_16_t GLASS_ETA = 24'h00aaab, GLASS_ETA2 = 24'h0071c7;
 endpackage
