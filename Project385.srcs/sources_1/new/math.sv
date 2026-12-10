@@ -113,16 +113,79 @@ module fx_sqrt (
 endmodule
 
 
-module fx_multiply(
-    input q8_16_t a, b,
-    output q8_16_t prod
+// Sequential signed Q8.16 multiplier.
+//
+// Shift-and-add over 8-bit digits of b (radix 256), most significant digit first:
+//     acc = (acc << 8) + |a| * digit
+// Each step is one small 24x8 multiply and one 48-bit add, so it fits in one clock
+// cycle, instead of a full 24x24 multiply in one cycle.
+// Magnitudes are multiplied, and the sign is applied at the end.
+// Latency: 5 cycles from start to done.
+module fx_mult(
+    input  logic   clk, reset,
+    input  logic   start,                   // 1-cycle pulse; a and b must be valid this cycle
+    output logic   done,                    // high for 1 cycle when the result is ready
+
+    input  q8_16_t a, b,
+    output q8_16_t prod,                    // a * b in Q8.16
+    output logic signed[47:0] prod_wide     // Full width a * b, Q16.32 (for large products)
 );
-    logic signed[47:0] prod_tmp;
-    assign prod_tmp = a * b;
-    assign prod = prod_tmp[39:16];
+    typedef enum logic [1:0] {
+        S_IDLE,
+        S_BUSY,
+        S_SIGN
+    } state_t;
+    state_t state;
+
+    logic[23:0] a_abs, b_abs;   // Magnitudes. b_abs shifts left one digit per step.
+    logic[47:0] acc;            // Magnitude of the product, built one digit at a time.
+    logic       neg;            // Result is negative.
+    logic[1:0]  count;          // Digit being processed, 0..2.
+
+    assign prod = prod_wide[39:16];
+
+    always_ff @(posedge clk) begin
+        done <= 1'b0;
+
+        if (reset) begin
+            state <= S_IDLE;
+
+        end else begin
+            case (state)
+                S_IDLE: begin
+                    if (start) begin
+                        a_abs <= a[23] ? -a : a;
+                        b_abs <= b[23] ? -b : b;
+                        neg   <= a[23] ^ b[23];
+                        acc   <= '0;
+                        count <= '0;
+                        state <= S_BUSY;
+                    end
+                end
+
+                S_BUSY: begin
+                    // Shift in the next digit's partial product.
+                    acc   <= (acc << 8) + a_abs * b_abs[23:16];
+                    b_abs <= b_abs << 8;
+                    count <= count + 1;
+                    if (count == 2)
+                        state <= S_SIGN;
+                end
+
+                S_SIGN: begin
+                    prod_wide <= neg ? -acc : acc;
+                    done  <= 1'b1;
+                    state <= S_IDLE;
+                end
+
+                default: state <= S_IDLE;
+            endcase
+        end
+    end
 endmodule
 
 
+// Dot product of two vectors, using one sequential multiplier for x, y, then z.
 module fx_dot(
     input  logic   clk, reset,
     input  logic   start,
@@ -131,60 +194,66 @@ module fx_dot(
     input  vec3    a, b,
     output q8_16_t prod
 );
-    typedef enum logic [2:0] {
+    typedef enum logic [1:0] {
         S_IDLE,
-        SADD1,
-        SADD2,
-        SADD3,
-        S_DONE
+        S_MUL_X,
+        S_MUL_Y,
+        S_MUL_Z
     } state_t;
     state_t state;
 
+    logic mult_start, mult_done;
     q8_16_t mult_a, mult_b, mult_prod;
-    fx_multiply multiplier(.a(mult_a), .b(mult_b), .prod(mult_prod));
+    fx_mult multiplier(
+        .start(mult_start), .done(mult_done),
+        .a(mult_a), .b(mult_b), .prod(mult_prod), .prod_wide(),
+        .*
+    );
 
-    // 1. Drive multiplier inputs combinationally based on current state
-    always_comb begin
-        mult_a = '0;
-        mult_b = '0;
-        case (state)
-            SADD1: begin mult_a = a.x; mult_b = b.x; end
-            SADD2: begin mult_a = a.y; mult_b = b.y; end
-            SADD3: begin mult_a = a.z; mult_b = b.z; end
-            default: begin mult_a = '0; mult_b = '0; end
-        endcase
-    end
-
-    // 2. Accumulate the settled multiplier output on each clock edge
     always_ff @(posedge clk) begin
+        done       <= 1'b0;
+        mult_start <= 1'b0;
+
         if (reset) begin
             state <= S_IDLE;
-            prod  <= '0;
-            done  <= 1'b0;
+
         end else begin
-            done <= 1'b0; // Default low
             case (state)
                 S_IDLE: begin
                     if (start) begin
-                        state <= SADD1;
-                        prod  <= '0;
+                        // a.x * b.x
+                        mult_a     <= a.x;
+                        mult_b     <= b.x;
+                        mult_start <= 1'b1;
+                        state      <= S_MUL_X;
                     end
                 end
-                SADD1: begin
-                    state <= SADD2;
-                    prod  <= prod + mult_prod;
+                S_MUL_X: begin
+                    if (mult_done) begin
+                        // a.y * b.y
+                        prod       <= mult_prod;
+                        mult_a     <= a.y;
+                        mult_b     <= b.y;
+                        mult_start <= 1'b1;
+                        state      <= S_MUL_Y;
+                    end
                 end
-                SADD2: begin
-                    state <= SADD3;
-                    prod  <= prod + mult_prod;
+                S_MUL_Y: begin
+                    if (mult_done) begin
+                        // a.z * b.z
+                        prod       <= prod + mult_prod;
+                        mult_a     <= a.z;
+                        mult_b     <= b.z;
+                        mult_start <= 1'b1;
+                        state      <= S_MUL_Z;
+                    end
                 end
-                SADD3: begin
-                    state <= S_DONE;
-                    prod  <= prod + mult_prod;
-                end
-                S_DONE: begin
-                    state <= S_IDLE;
-                    done  <= 1'b1;
+                S_MUL_Z: begin
+                    if (mult_done) begin
+                        prod  <= prod + mult_prod;
+                        done  <= 1'b1;
+                        state <= S_IDLE;
+                    end
                 end
                 default: state <= S_IDLE;
             endcase

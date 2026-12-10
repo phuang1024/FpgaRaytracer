@@ -19,6 +19,7 @@ module planeSect(
 
         S1,
         S2,
+        S_MUL,
         S3
     } state_t;
     state_t state;
@@ -33,14 +34,21 @@ module planeSect(
         .*
     );
 
-    // Tmp wire for multiplication.
-    logic signed[47:0] sect_x_tmp;
+    // Multiplier, for t * Rx.
+    logic mult_start, mult_done;
+    q8_16_t mult_a, mult_b, mult_prod;
+    fx_mult multiplier(
+        .start(mult_start), .done(mult_done),
+        .a(mult_a), .b(mult_b), .prod(mult_prod), .prod_wide(),
+        .*
+    );
     // Distance along ray (-Cz / Rz), registered so the multiply starts from a register.
     q8_16_t t;
 
     always @(posedge clk) begin
         done <= 0;
         div_start <= 0;
+        mult_start <= 0;
 
         if (reset) begin
             state <= S_IDLE;
@@ -70,16 +78,24 @@ module planeSect(
             end
 
         end else if (state == S2) begin
-            state <= S3;
+            state <= S_MUL;
 
-            // Calculate XY intersection coords.
+            // Calculate XY intersection coords. Y direction is 1, so Y needs no multiply.
             sect.loc.y <= t + cam_y;
-            sect_x_tmp = t * primary.x;
-            sect.loc.x <= sect_x_tmp[39:16] + CAM_X;
+            mult_a <= t;
+            mult_b <= primary.x;
+            mult_start <= 1;
             sect.loc.z <= 0;
             sect.nrm.x <= 0;
             sect.nrm.y <= 0;
             sect.nrm.z <= 1;
+
+        end else if (state == S_MUL) begin
+            // Wait for t * Rx.
+            if (mult_done) begin
+                state <= S3;
+                sect.loc.x <= mult_prod + CAM_X;
+            end
 
         end else if (state == S3) begin
             state <= S_IDLE;
