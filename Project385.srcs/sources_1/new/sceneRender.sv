@@ -17,7 +17,7 @@ module sceneRender(
     output logic[7:0] render_r, render_g, render_b,
     output logic px_done,
 
-    output logic[11:0] dbg  // DEBUG: from rayRender.
+    output logic[31:0] dbg  // DEBUG: from rayRender.
 );
     typedef enum logic[1:0] {
         S_IDLE = 0,

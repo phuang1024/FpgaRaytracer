@@ -22,7 +22,7 @@ module main(
 );
     // Scene render interface. It will continuously sweep through all pixels.
     logic render_start, render_done;
-    logic[11:0] dbg;  // DEBUG: renderer states, shown on hex display A.
+    logic[31:0] dbg;  // DEBUG: renderer states, shown on hex display A.
     logic[9:0] px_x, px_y;
     logic[7:0] render_r, render_g, render_b;
     logic px_done;
@@ -60,8 +60,8 @@ module main(
     logic clk_25MHz, clk_125MHz;
 
     // DEBUG: show renderer state on the hex displays, read left to right.
-    //   Left (A):  rayRender state, sphereSect state, planeSect state, frame count (low digit).
-    //   Right (B): current pixel row px_y (hex, 000-0EF).
+    //   Left (A):  rayRender state, sphereSect state, planeSect state, probe value index.
+    //   Right (B): sphereSect probe value for the center pixel (see sphereSect).
     // If the renderer freezes, the digits stop changing at the stuck state.
     logic[3:0] frame_count;
     always_ff @(posedge clk)
@@ -70,12 +70,12 @@ module main(
 
     hexDriver hexA(
         .clk(clk),
-        .digits({dbg, frame_count}),
+        .digits({dbg[31:20], dbg[19:16]}),  // DEBUG probe: value index in the last digit
         .hex_seg(hex_segA), .hex_grid(hex_gridA)
     );
     hexDriver hexB(
         .clk(clk),
-        .digits({6'b0, px_y}),
+        .digits(dbg[15:0]),  // DEBUG probe: value[23:8]
         .hex_seg(hex_segB), .hex_grid(hex_gridB)
     );
 

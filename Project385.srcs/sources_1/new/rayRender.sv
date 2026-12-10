@@ -17,7 +17,7 @@ module rayRender(
     output logic[7:0] out_r, out_g, out_b,
 
     // DEBUG: {rayRender state, sphereSect state, planeSect state}, for the hex display.
-    output logic[11:0] dbg
+    output logic[31:0] dbg
 );
     typedef enum logic[2:0] {
         S_IDLE,
@@ -27,7 +27,8 @@ module rayRender(
     } state_t;
     state_t state;
     logic[3:0] plane_dbg, sphere_dbg;
-    assign dbg = {4'(state), sphere_dbg, plane_dbg};
+    logic[19:0] sphere_probe;
+    assign dbg = {4'(state), sphere_dbg, plane_dbg, sphere_probe};
 
     logic plane_sect_start, plane_sect_done;
     //divider_if plane_sect_div;
@@ -48,6 +49,7 @@ module rayRender(
         .done(sphere_sect_done),
         .sect(sphere_sect),
         .dbg_state(sphere_dbg),
+        .dbg_probe(sphere_probe),
         .*
     );
 
