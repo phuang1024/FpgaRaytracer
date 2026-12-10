@@ -7,6 +7,7 @@ module tb_render();
     logic[9:0] px_x, px_y;
     logic[7:0] render_r, render_g, render_b;
     logic px_done;
+    logic[11:0] dbg;
     q8_16_t cam_y = CAM_Y;
     sceneRender dut(.*);
     //main main(clk, reset, 0);

@@ -19,7 +19,9 @@ module sphereSect(
     output sect_if sect,
 
     input vec3 primary,
-    input q8_16_t cam_y
+    input q8_16_t cam_y,
+
+    output logic[3:0] dbg_state  // DEBUG: current state, for the hex display.
 );
     localparam q8_16_t SPH_X = 0, SPH_Y = 0, SPH_Z = 24'h010000;
     localparam q8_16_t SPH_R2 = 24'h010000;  // Radius squared.
@@ -37,6 +39,7 @@ module sphereSect(
         S_DIV
     } state_t;
     state_t state;
+    assign dbg_state = 4'(state);
 
     logic dot_start, dot_done;
     vec3 dot_a, dot_b;

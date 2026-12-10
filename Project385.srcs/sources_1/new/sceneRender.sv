@@ -15,7 +15,9 @@ module sceneRender(
 
     output logic[9:0] px_x, px_y,
     output logic[7:0] render_r, render_g, render_b,
-    output logic px_done
+    output logic px_done,
+
+    output logic[11:0] dbg  // DEBUG: from rayRender.
 );
     typedef enum logic[1:0] {
         S_IDLE = 0,
@@ -38,7 +40,8 @@ module sceneRender(
         .start(core_start), .done(core_done),
         .primary(primary),
         .cam_y(cam_y),
-        .out_r(render_r), .out_g(render_g), .out_b(render_b)
+        .out_r(render_r), .out_g(render_g), .out_b(render_b),
+        .dbg(dbg)
     );
 
     // Next state logic to sweep through frame.

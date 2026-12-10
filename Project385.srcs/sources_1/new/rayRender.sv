@@ -14,7 +14,10 @@ module rayRender(
     // Camera Y position.
     input q8_16_t cam_y,
 
-    output logic[7:0] out_r, out_g, out_b
+    output logic[7:0] out_r, out_g, out_b,
+
+    // DEBUG: {rayRender state, sphereSect state, planeSect state}, for the hex display.
+    output logic[11:0] dbg
 );
     typedef enum logic[2:0] {
         S_IDLE,
@@ -23,6 +26,8 @@ module rayRender(
         SECT
     } state_t;
     state_t state;
+    logic[3:0] plane_dbg, sphere_dbg;
+    assign dbg = {4'(state), sphere_dbg, plane_dbg};
 
     logic plane_sect_start, plane_sect_done;
     //divider_if plane_sect_div;
@@ -32,6 +37,7 @@ module rayRender(
         .done(plane_sect_done),
         //.div_if(plane_sect_div),
         .sect(plane_sect),
+        .dbg_state(plane_dbg),
         .*
     );
 
@@ -41,6 +47,7 @@ module rayRender(
         .start(plane_sect_start),
         .done(sphere_sect_done),
         .sect(sphere_sect),
+        .dbg_state(sphere_dbg),
         .*
     );
 

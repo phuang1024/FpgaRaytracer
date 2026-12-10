@@ -12,7 +12,9 @@ module planeSect(
     output sect_if sect,
 
     input vec3 primary,
-    input q8_16_t cam_y
+    input q8_16_t cam_y,
+
+    output logic[3:0] dbg_state  // DEBUG: current state, for the hex display.
 );
     typedef enum logic[2:0] {
         S_IDLE,
@@ -23,6 +25,7 @@ module planeSect(
         S3
     } state_t;
     state_t state;
+    assign dbg_state = 4'(state);
 
     logic div_start, div_done;
     q8_16_t div_a, div_b, div_q, div_r;

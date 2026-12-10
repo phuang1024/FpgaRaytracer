@@ -14,10 +14,15 @@ module main(
     output logic hdmi_tmds_clk_n,
     output logic hdmi_tmds_clk_p,
     output logic [2:0]hdmi_tmds_data_n,
-    output logic [2:0]hdmi_tmds_data_p
+    output logic [2:0]hdmi_tmds_data_p,
+
+    // DEBUG: hex displays.
+    output logic[7:0] hex_segA, hex_segB,
+    output logic[3:0] hex_gridA, hex_gridB
 );
     // Scene render interface. It will continuously sweep through all pixels.
     logic render_start, render_done;
+    logic[11:0] dbg;  // DEBUG: renderer states, shown on hex display A.
     logic[9:0] px_x, px_y;
     logic[7:0] render_r, render_g, render_b;
     logic px_done;
@@ -42,6 +47,26 @@ module main(
 
     // HDMI pixel clock (25 MHz) and 5x clock, from the clock wizard below.
     logic clk_25MHz, clk_125MHz;
+
+    // DEBUG: show renderer state on the hex displays, read left to right.
+    //   Left (A):  rayRender state, sphereSect state, planeSect state, frame count (low digit).
+    //   Right (B): current pixel row px_y (hex, 000-0EF).
+    // If the renderer freezes, the digits stop changing at the stuck state.
+    logic[3:0] frame_count;
+    always_ff @(posedge clk)
+        if (render_done)
+            frame_count <= frame_count + 1;
+
+    hexDriver hexA(
+        .clk(clk),
+        .digits({dbg, frame_count}),
+        .hex_seg(hex_segA), .hex_grid(hex_gridA)
+    );
+    hexDriver hexB(
+        .clk(clk),
+        .digits({6'b0, px_y}),
+        .hex_seg(hex_segB), .hex_grid(hex_gridB)
+    );
 
     // Frame buffer. Row major [23:0] RGB pixels.
     logic[16:0] ram_addra, ram_addrb;
@@ -131,4 +156,45 @@ module main(
         .TMDS_DATA_P(hdmi_tmds_data_p),
         .TMDS_DATA_N(hdmi_tmds_data_n)
     );
+endmodule
+
+
+// DEBUG: show 4 hex digits on a display. Segments and grid are active low.
+module hexDriver(
+    input logic clk,
+    input logic[15:0] digits,
+    output logic[7:0] hex_seg,
+    output logic[3:0] hex_grid
+);
+    // Cycle through the 4 digits at ~1.5 kHz.
+    logic[17:0] counter;
+    always_ff @(posedge clk)
+        counter <= counter + 1;
+
+    logic[1:0] sel;
+    logic[3:0] nibble;
+    assign sel = counter[17:16];
+    assign nibble = digits[sel * 4 +: 4];
+    assign hex_grid = ~(4'b1000 >> sel);
+
+    always_comb begin
+        case (nibble)
+            4'h0: hex_seg = 8'b11000000;
+            4'h1: hex_seg = 8'b11111001;
+            4'h2: hex_seg = 8'b10100100;
+            4'h3: hex_seg = 8'b10110000;
+            4'h4: hex_seg = 8'b10011001;
+            4'h5: hex_seg = 8'b10010010;
+            4'h6: hex_seg = 8'b10000010;
+            4'h7: hex_seg = 8'b11111000;
+            4'h8: hex_seg = 8'b10000000;
+            4'h9: hex_seg = 8'b10010000;
+            4'ha: hex_seg = 8'b10001000;
+            4'hb: hex_seg = 8'b10000011;
+            4'hc: hex_seg = 8'b11000110;
+            4'hd: hex_seg = 8'b10100001;
+            4'he: hex_seg = 8'b10000110;
+            default: hex_seg = 8'b10001110;
+        endcase
+    end
 endmodule
