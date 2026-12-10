@@ -10,7 +10,8 @@
 // If far is 1, the origin is inside (or on) the sphere, and the far hit
 // t = (-b + sqrt(b^2 - a*c)) / a is found: where the ray leaves the sphere.
 // The ray must stay valid until done.
-// All multiplies go through sequential modules (fx_dot, fx_mult), one at a time.
+// All multiplies go through pipelined modules (fx_dot, fx_mult). b^2 is computed
+// while L.L is, and the three t*D products are started on three cycles in a row.
 // Signs are tested with the sign bit (x[23]) instead of comparing against 0.
 // On the board, Vivado built "dot_prod >= 0" as an unsigned compare, so b = -4
 // looked positive and every ray was treated as missing the sphere.
@@ -41,7 +42,6 @@ module sphereSect #(
         S_DOT_A,
         S_DOT_B,
         S_DOT_C,
-        S_MUL_BB,
         S_MUL_AC,
         S_DISC,
         S_SQRT,
@@ -98,6 +98,7 @@ module sphereSect #(
     // b^2 and a*c are kept full width. They can be large for far spheres,
     // but their difference is small when the ray hits.
     logic signed[47:0] b_sq, a_c, disc_wide;
+    logic[1:0] loc_n;  // Hit point products received so far.
     assign disc_wide = b_sq - a_c;
 
     always_ff @(posedge clk) begin
@@ -140,30 +141,26 @@ module sphereSect #(
                     state <= S_DONE;
                     sect.sect <= 0;
                 end else begin
-                    // Compute L.L
+                    // Compute L.L, and b^2 at the same time on the other multiplier.
                     state <= S_DOT_C;
                     dot_a <= org_c;
                     dot_start <= 1;
+                    mult_a <= dot_prod;
+                    mult_b <= dot_prod;
+                    mult_start <= 1;
                 end
             end
 
         end else if (state == S_DOT_C) begin
+            // b^2 is always done first (4 cycles, vs 8 for the dot product).
+            if (mult_done)
+                b_sq <= mult_wide;
             if (dot_done) begin
-                // Compute b^2
-                state <= S_MUL_BB;
-                c <= dot_prod - SPH_R2;
-                mult_a <= b;
-                mult_b <= b;
-                mult_start <= 1;
-            end
-
-        end else if (state == S_MUL_BB) begin
-            if (mult_done) begin
                 // Compute a*c
                 state <= S_MUL_AC;
-                b_sq <= mult_wide;
+                c <= dot_prod - SPH_R2;
                 mult_a <= a;
-                mult_b <= c;
+                mult_b <= dot_prod - SPH_R2;
                 mult_start <= 1;
             end
 
@@ -198,6 +195,7 @@ module sphereSect #(
                 if (~div_overflow && !div_q[23] && div_q != 0) begin  // t > 0
                     // Hit. Compute loc = O + tD, starting with t * Dx.
                     state <= S_LOC_X;
+                    loc_n <= 0;
                     sect.sect <= 1;
                     t <= div_q;
                     mult_a <= div_q;
@@ -210,27 +208,31 @@ module sphereSect #(
             end
 
         end else if (state == S_LOC_X) begin
-            if (mult_done) begin
-                state <= S_LOC_Y;
-                sect.loc.x <= ray_org.x + mult_prod;
-                mult_a <= t;
-                mult_b <= ray_dir.y;
-                mult_start <= 1;
-            end
+            // t * Dx was started last cycle. Start t * Dy now and t * Dz next
+            // cycle; the multiplier takes a new start every cycle.
+            state <= S_LOC_Y;
+            mult_a <= t;
+            mult_b <= ray_dir.y;
+            mult_start <= 1;
 
         end else if (state == S_LOC_Y) begin
-            if (mult_done) begin
-                state <= S_LOC_Z;
-                sect.loc.y <= ray_org.y + mult_prod;
-                mult_a <= t;
-                mult_b <= ray_dir.z;
-                mult_start <= 1;
-            end
+            state <= S_LOC_Z;
+            mult_a <= t;
+            mult_b <= ray_dir.z;
+            mult_start <= 1;
 
         end else if (state == S_LOC_Z) begin
+            // The three products come out on three cycles in a row, in order.
             if (mult_done) begin
-                state <= S_DONE;
-                sect.loc.z <= ray_org.z + mult_prod;
+                loc_n <= loc_n + 1;
+                if (loc_n == 0)
+                    sect.loc.x <= ray_org.x + mult_prod;
+                else if (loc_n == 1)
+                    sect.loc.y <= ray_org.y + mult_prod;
+                else begin
+                    sect.loc.z <= ray_org.z + mult_prod;
+                    state <= S_DONE;
+                end
             end
 
         end else if (state == S_DONE) begin
