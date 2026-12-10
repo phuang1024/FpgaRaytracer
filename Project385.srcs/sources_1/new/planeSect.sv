@@ -4,6 +4,8 @@ import constants::*;
 
 
 // TODO hardcoded plane at Z=0 fixed size.
+// For a ray O + tD: t = -Oz / Dz, and the hit point is (Ox + t*Dx, Oy + t*Dy, 0).
+// The ray must stay valid until done.
 module planeSect(
     input logic clk, reset,
     input logic start,
@@ -11,15 +13,15 @@ module planeSect(
 
     output sect_if sect,
 
-    input vec3 primary,
-    input q8_16_t cam_y
+    input vec3 ray_org, ray_dir
 );
     typedef enum logic[2:0] {
         S_IDLE,
 
         S1,
         S2,
-        S_MUL,
+        S_MUL_X,
+        S_MUL_Y,
         S3
     } state_t;
     state_t state;
@@ -34,7 +36,7 @@ module planeSect(
         .*
     );
 
-    // Multiplier, for t * Rx.
+    // Multiplier, for t * Dx and t * Dy.
     logic mult_start, mult_done;
     q8_16_t mult_a, mult_b, mult_prod;
     fx_mult multiplier(
@@ -42,7 +44,7 @@ module planeSect(
         .a(mult_a), .b(mult_b), .prod(mult_prod), .prod_wide(),
         .*
     );
-    // Distance along ray (-Cz / Rz), registered so the multiply starts from a register.
+    // Distance along ray (-Oz / Dz), registered so the multiply starts from a register.
     q8_16_t t;
 
     always_ff @(posedge clk) begin
@@ -55,12 +57,12 @@ module planeSect(
 
         end else if (state == S_IDLE) begin
             if (start) begin
-                // Only intersects if ray is downward.
-                if (primary.z < 24'sh0) begin
+                // Only intersects if ray is downward (sign bit of Dz).
+                if (ray_dir.z[23]) begin
                     state <= S1;
-                    // Initiate Cz / Rz.
-                    div_a <= CAM_Z;
-                    div_b <= primary.z;
+                    // Initiate Oz / Dz.
+                    div_a <= ray_org.z;
+                    div_b <= ray_dir.z;
                     div_start <= 1;
 
                 end else begin
@@ -78,23 +80,30 @@ module planeSect(
             end
 
         end else if (state == S2) begin
-            state <= S_MUL;
-
-            // Calculate XY intersection coords. Y direction is 1, so Y needs no multiply.
-            sect.loc.y <= t + cam_y;
+            // Calculate XY intersection coords, starting with t * Dx.
+            state <= S_MUL_X;
             mult_a <= t;
-            mult_b <= primary.x;
+            mult_b <= ray_dir.x;
             mult_start <= 1;
             sect.loc.z <= 0;
             sect.nrm.x <= 0;
             sect.nrm.y <= 0;
-            sect.nrm.z <= 1;
+            sect.nrm.z <= 24'h010000;
 
-        end else if (state == S_MUL) begin
-            // Wait for t * Rx.
+        end else if (state == S_MUL_X) begin
+            if (mult_done) begin
+                // t * Dy
+                state <= S_MUL_Y;
+                sect.loc.x <= ray_org.x + mult_prod;
+                mult_a <= t;
+                mult_b <= ray_dir.y;
+                mult_start <= 1;
+            end
+
+        end else if (state == S_MUL_Y) begin
             if (mult_done) begin
                 state <= S3;
-                sect.loc.x <= mult_prod + CAM_X;
+                sect.loc.y <= ray_org.y + mult_prod;
             end
 
         end else if (state == S3) begin

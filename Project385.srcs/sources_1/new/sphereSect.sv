@@ -1,10 +1,12 @@
 // Ray-sphere intersection.
 //
 // Solves |O + tD - C|^2 = r^2 for the nearest t > 0, where
-// O = ray origin (camera), D = ray direction, C = sphere center, r = radius.
+// O = ray origin, D = ray direction, C = sphere center, r = radius.
 // With L = O - C, a = D.D, b = D.L, c = L.L - r^2:
 //     t = (-b - sqrt(b^2 - a*c)) / a
-// Assumes the camera is outside the sphere.
+// On a hit, outputs the hit point loc = O + tD and the normal nrm = loc - C
+// (unit length, since r = 1).
+// Assumes the ray origin is outside the sphere. The ray must stay valid until done.
 // All multiplies go through sequential modules (fx_dot, fx_mult), one at a time.
 // Signs are tested with the sign bit (x[23]) instead of comparing against 0.
 // On the board, Vivado built "dot_prod >= 0" as an unsigned compare, so b = -4
@@ -21,8 +23,7 @@ module sphereSect(
 
     output sect_if sect,
 
-    input vec3 primary,
-    input q8_16_t cam_y
+    input vec3 ray_org, ray_dir
 );
     localparam q8_16_t SPH_X = 0, SPH_Y = 0, SPH_Z = 24'h010000;
     localparam q8_16_t SPH_R2 = 24'h010000;  // Radius squared.
@@ -38,7 +39,10 @@ module sphereSect(
         S_MUL_AC,
         S_DISC,
         S_SQRT,
-        S_DIV
+        S_DIV,
+        S_LOC_X,
+        S_LOC_Y,
+        S_LOC_Z
     } state_t;
     state_t state;
 
@@ -51,13 +55,14 @@ module sphereSect(
         .*
     );
 
-    // Multiplier, for b^2 and a*c (full width).
+    // Multiplier, for b^2 and a*c (full width), then t*D for the hit point.
     logic mult_start, mult_done;
     q8_16_t mult_a, mult_b;
+    q8_16_t mult_prod;
     logic signed[47:0] mult_wide;
     fx_mult multiplier(
         .start(mult_start), .done(mult_done),
-        .a(mult_a), .b(mult_b), .prod(), .prod_wide(mult_wide),
+        .a(mult_a), .b(mult_b), .prod(mult_prod), .prod_wide(mult_wide),
         .*
     );
 
@@ -82,6 +87,7 @@ module sphereSect(
     // L = O - C, and quadratic coefficients.
     vec3 org_c;
     q8_16_t a, b, c;
+    q8_16_t t;  // Distance along the ray to the hit.
     // b^2 and a*c are kept full width. They can be large for far spheres,
     // but their difference is small when the ray hits.
     logic signed[47:0] b_sq, a_c, disc_wide;
@@ -102,11 +108,11 @@ module sphereSect(
             if (start) begin
                 // Compute a = D.D
                 state <= S_DOT_A;
-                org_c.x <= CAM_X - SPH_X;
-                org_c.y <= cam_y - SPH_Y;
-                org_c.z <= CAM_Z - SPH_Z;
-                dot_a <= primary;
-                dot_b <= primary;
+                org_c.x <= ray_org.x - SPH_X;
+                org_c.y <= ray_org.y - SPH_Y;
+                org_c.z <= ray_org.z - SPH_Z;
+                dot_a <= ray_dir;
+                dot_b <= ray_dir;
                 dot_start <= 1;
             end
 
@@ -182,13 +188,51 @@ module sphereSect(
 
         end else if (state == S_DIV) begin
             if (div_done) begin
+                if (~div_overflow && !div_q[23] && div_q != 0) begin  // t > 0
+                    // Hit. Compute loc = O + tD, starting with t * Dx.
+                    state <= S_LOC_X;
+                    sect.sect <= 1;
+                    t <= div_q;
+                    mult_a <= div_q;
+                    mult_b <= ray_dir.x;
+                    mult_start <= 1;
+                end else begin
+                    state <= S_DONE;
+                    sect.sect <= 0;
+                end
+            end
+
+        end else if (state == S_LOC_X) begin
+            if (mult_done) begin
+                state <= S_LOC_Y;
+                sect.loc.x <= ray_org.x + mult_prod;
+                mult_a <= t;
+                mult_b <= ray_dir.y;
+                mult_start <= 1;
+            end
+
+        end else if (state == S_LOC_Y) begin
+            if (mult_done) begin
+                state <= S_LOC_Z;
+                sect.loc.y <= ray_org.y + mult_prod;
+                mult_a <= t;
+                mult_b <= ray_dir.z;
+                mult_start <= 1;
+            end
+
+        end else if (state == S_LOC_Z) begin
+            if (mult_done) begin
                 state <= S_DONE;
-                sect.sect <= ~div_overflow && !div_q[23] && div_q != 0;  // t > 0
+                sect.loc.z <= ray_org.z + mult_prod;
             end
 
         end else if (state == S_DONE) begin
             state <= S_IDLE;
             done <= 1;
+            // Normal of the unit sphere.
+            sect.nrm.x <= sect.loc.x - SPH_X;
+            sect.nrm.y <= sect.loc.y - SPH_Y;
+            sect.nrm.z <= sect.loc.z - SPH_Z;
         end
     end
 endmodule
