@@ -40,6 +40,9 @@ module main(
     end
     sceneRender renderer(.start(render_start), .done(render_done), .*);
 
+    // HDMI pixel clock (25 MHz) and 5x clock, from the clock wizard below.
+    logic clk_25MHz, clk_125MHz;
+
     // Frame buffer. Row major [23:0] RGB pixels.
     logic[16:0] ram_addra, ram_addrb;
     logic[23:0] ram_dataa, ram_datab;
@@ -51,7 +54,7 @@ module main(
         .dina(ram_dataa),
         //.douta(port_a_dout),
 
-        .clkb(clk),
+        .clkb(clk_25MHz),  // Read port on the pixel clock, same as the VGA controller.
         //.enb(1),
         //.web(0),
         .addrb(ram_addrb),
