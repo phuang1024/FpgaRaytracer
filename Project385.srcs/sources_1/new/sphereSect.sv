@@ -28,6 +28,7 @@ module sphereSect(
 
     typedef enum logic[3:0] {
         S_IDLE,
+        S_DONE,
 
         S_DOT_A,
         S_DOT_B,
@@ -122,8 +123,7 @@ module sphereSect(
                 b <= dot_prod;
                 if (dot_prod >= 0) begin
                     // Sphere is behind the ray.
-                    state <= S_IDLE;
-                    done <= 1;
+                    state <= S_DONE;
                     sect.sect <= 0;
                 end else begin
                     // Compute L.L
@@ -163,8 +163,7 @@ module sphereSect(
             disc_wide = b_sq - a_c;
             if (disc_wide < 0) begin
                 // Ray misses the sphere.
-                state <= S_IDLE;
-                done <= 1;
+                state <= S_DONE;
                 sect.sect <= 0;
             end else begin
                 state <= S_SQRT;
@@ -183,10 +182,13 @@ module sphereSect(
 
         end else if (state == S_DIV) begin
             if (div_done) begin
-                state <= S_IDLE;
-                done <= 1;
+                state <= S_DONE;
                 sect.sect <= ~div_overflow && div_q > 0;
             end
+
+        end else if (state == S_DONE) begin
+            state <= S_IDLE;
+            done <= 1;
         end
     end
 endmodule
