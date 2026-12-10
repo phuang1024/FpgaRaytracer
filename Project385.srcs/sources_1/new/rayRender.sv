@@ -5,7 +5,8 @@
 // decides what happens next:
 // - Plane: diffuse checkerboard, lit by surfaceShade.
 // - Diffuse sphere: solid green, lit by surfaceShade.
-// - Mirror sphere: reflected, r = d - 2(d.n)n, and traced again.
+// - Mirror sphere: reflected, r = d - 2(d.n)n, and traced again. The pixel
+//   gets a gold metal tint (metal_mix), so the sphere stands out from the void.
 // - Glass sphere: refracted in, traced to where it leaves the sphere, refracted
 //   out, and traced again. A little white (glass albedo) is mixed into the pixel.
 // - Nothing: black (the void).
@@ -44,6 +45,7 @@ module rayRender(
     vec3 ray_org, ray_dir;
     logic[2:0] bounces;     // Reflections and glass passes so far.
     logic through_glass;    // The ray went through glass (mix in its albedo).
+    logic off_metal;        // The ray reflected off the mirror (mix in the metal tint).
 
     // Closest hit, and what was hit.
     sect_if hit;
@@ -129,6 +131,25 @@ module rayRender(
         return color - (color >> 3) + 8'd32;
     endfunction
 
+    // Metal tint (gold): each channel is scaled down by a shift-and-add fraction
+    // and gets a small base color, so even a reflection of the black void shows
+    // up as dark gold. Max values 239, 199, 143, so nothing overflows.
+    function automatic logic[7:0] metal_r(input logic[7:0] c);  // c * 3/4 + 48
+        return c - (c >> 2) + 8'd48;
+    endfunction
+    function automatic logic[7:0] metal_g(input logic[7:0] c);  // c * 5/8 + 40
+        return (c >> 1) + (c >> 3) + 8'd40;
+    endfunction
+    function automatic logic[7:0] metal_b(input logic[7:0] c);  // c * 1/2 + 16
+        return (c >> 1) + 8'd16;
+    endfunction
+
+    // Pixel color with the metal tint, then the glass albedo, if the ray met them.
+    logic[7:0] metal_r_c, metal_g_c, metal_b_c;
+    assign metal_r_c = off_metal ? metal_r(base_r) : base_r;
+    assign metal_g_c = off_metal ? metal_g(base_g) : base_g;
+    assign metal_b_c = off_metal ? metal_b(base_b) : base_b;
+
     always_ff @(posedge clk) begin
         done <= 0;
         plane_start <= 0;
@@ -153,6 +174,7 @@ module rayRender(
                 ray_dir <= primary;
                 bounces <= 0;
                 through_glass <= 0;
+                off_metal <= 0;
                 spheres_far <= 0;
                 plane_start <= 1;
                 spheres_start <= 1;
@@ -206,6 +228,7 @@ module rayRender(
                 ray_org <= hit.loc;
                 ray_dir <= reflect_dir;
                 bounces <= bounces + 1;
+                off_metal <= 1;
                 plane_start <= 1;
                 spheres_start <= 1;
                 plane_busy <= 1;
@@ -253,13 +276,13 @@ module rayRender(
             state <= S_IDLE;
             done <= 1;
             if (through_glass) begin
-                out_r <= glass_mix(base_r);
-                out_g <= glass_mix(base_g);
-                out_b <= glass_mix(base_b);
+                out_r <= glass_mix(metal_r_c);
+                out_g <= glass_mix(metal_g_c);
+                out_b <= glass_mix(metal_b_c);
             end else begin
-                out_r <= base_r;
-                out_g <= base_g;
-                out_b <= base_b;
+                out_r <= metal_r_c;
+                out_g <= metal_g_c;
+                out_b <= metal_b_c;
             end
         end
     end
